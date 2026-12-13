@@ -975,8 +975,10 @@ namespace RstcUpdater
                         continue;
                     }
 
-                    NetworkConfig.ProxyUrl = string.IsNullOrWhiteSpace(proxy) ? null : proxy.Trim();
-                    Ui.Note(string.IsNullOrEmpty(NetworkConfig.ProxyUrl) ? "代理已关闭" : "代理已设置：" + NetworkConfig.ProxyUrl);
+                    NetworkConfig.ProxyUrl = string.IsNullOrWhiteSpace(proxy) ? string.Empty : proxy.Trim();
+                    Ui.Note(NetworkConfig.ProxyUrl.Length == 0
+                        ? "已关闭代理（直连，不再使用系统代理）"
+                        : "代理已设置：" + NetworkConfig.ProxyUrl);
                 }
             }
 
@@ -1543,12 +1545,37 @@ namespace RstcUpdater
                 return null;
             }
 
-            if (!string.IsNullOrEmpty(config.LastInstance) && instances.Contains(config.LastInstance))
+            bool sameDir = !string.IsNullOrEmpty(config.LastGameDir) && !string.IsNullOrEmpty(gameDir) &&
+                           string.Equals(Path.GetFullPath(config.LastGameDir), Path.GetFullPath(gameDir),
+                               StringComparison.OrdinalIgnoreCase);
+            if (sameDir && !string.IsNullOrEmpty(config.LastInstance) && instances.Contains(config.LastInstance))
             {
                 return config.LastInstance;
             }
 
-            return instances[0];
+            return instances
+                .OrderByDescending(i => InstanceTimestamp(gameDir, i))
+                .First();
+        }
+
+        /// <summary>实例“新近程度”：优先 RSTC_version.txt 的修改时间，否则目录时间。</summary>
+        private static DateTime InstanceTimestamp(string gameDir, string instance)
+        {
+            try
+            {
+                string tag = Path.Combine(gameDir, "versions", instance, "RSTC_version.txt");
+                if (File.Exists(tag))
+                {
+                    return File.GetLastWriteTimeUtc(tag);
+                }
+
+                string dir = Path.Combine(gameDir, "versions", instance);
+                return Directory.Exists(dir) ? Directory.GetLastWriteTimeUtc(dir) : DateTime.MinValue;
+            }
+            catch (Exception)
+            {
+                return DateTime.MinValue;
+            }
         }
 
         /// <summary>多实例时让用户选择，避免状态/更新对准错误实例（M8）。</summary>

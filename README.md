@@ -56,6 +56,12 @@ RstcUpdater.exe                       # 无参数：交互菜单
 
 测试/自动化辅助：`--menu-script <脚本>`、`--self-update-apply`。
 
+## 故障排查
+
+- **GitHub 限流（403）**：设置环境变量 `RSTC_GITHUB_TOKEN`（任意只读个人访问令牌）后重试，限额从 60 次/小时提升到 5000 次/小时。更新器会明确提示“正在使用本地缓存，可能不是最新”，不会静默装错版本。
+- **下载很慢**：更新器默认跟随系统代理；若代理反而拖慢 GitHub，可 `RSTC_NO_PROXY=1` 强制直连，或用 `RSTC_HTTP_PROXY=http://127.0.0.1:7890` 指定代理。菜单里的代理设置优先于环境变量。
+- **原版下载卡住**：`RSTC_NO_MIRROR=1` 关闭 BMCLAPI 镜像，改走 Mojang 官方源。
+
 ## 开发
 
 - .NET Framework 4.8 控制台程序，用 .NET SDK 8 构建；依赖 CmlLib.Core、Spectre.Console、System.Text.Json（见 `packages.lock.json`）。

@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Spectre.Console;
 
 namespace RstcUpdater
 {
@@ -109,15 +110,9 @@ namespace RstcUpdater
                     return info;
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                ReleaseInfo cached = LoadCache(repo, cachePath);
-                if (cached != null)
-                {
-                    return cached;
-                }
-
-                return null;
+                return CachedOrNull(repo, cachePath, ex);
             }
         }
 
@@ -172,16 +167,31 @@ namespace RstcUpdater
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                ReleaseInfo cached = LoadCache(repo, cachePath);
-                if (cached != null)
-                {
-                    return cached;
-                }
+                return CachedOrNull(repo, cachePath, ex);
+            }
+        }
 
+        /// <summary>
+        /// 网络失败时回退本地缓存，并明确提示缓存时间与“可能不是最新”，避免用户以为装的是最新版。
+        /// </summary>
+        private static ReleaseInfo CachedOrNull(string repo, string cachePath, Exception error)
+        {
+            ReleaseInfo cached = LoadCache(repo, cachePath);
+            if (cached == null)
+            {
                 return null;
             }
+
+            string when = cached.FetchedAt.HasValue
+                ? cached.FetchedAt.Value.ToString("yyyy-MM-dd HH:mm")
+                : "未知时间";
+            string reason = error == null ? "网络不可用" : error.GetType().Name + ": " + error.Message;
+            AnsiConsole.MarkupLine("[yellow]! GitHub API 不可用（" + Markup.Escape(reason) + "）[/]");
+            AnsiConsole.MarkupLine("[yellow]  已改用本地缓存（" + when + "，可能不是最新）；" +
+                                   "如遇 403 限流可设置 RSTC_GITHUB_TOKEN 后重试。[/]");
+            return cached;
         }
 
         private static HttpClient CreateHttp()

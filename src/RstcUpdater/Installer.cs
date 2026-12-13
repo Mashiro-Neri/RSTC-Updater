@@ -60,11 +60,26 @@ namespace RstcUpdater
                     return 5;
                 }
 
+                if (release.FromCache)
+                {
+                    string when = release.FetchedAt.HasValue
+                        ? release.FetchedAt.Value.ToString("yyyy-MM-dd HH:mm")
+                        : "未知时间";
+                    Ui.Note("当前使用本地缓存（" + when + "），可能不是最新版本；限流时可设置 RSTC_GITHUB_TOKEN 后重试。");
+                }
+
                 if (!betaChannel)
                 {
                     string stableVer = ReleaseClient.VersionFromAssetName(ReleaseClient.FindPackAsset(release)?.Name);
                     if (IsLegacyPackVersion(stableVer))
                     {
+                        if (release.FromCache)
+                        {
+                            Console.Error.WriteLine("稳定通道来自本地缓存（缓存版本 " + stableVer +
+                                                    "，可能已过期），为避免装错版本已中止；请稍后重试，或设置 RSTC_GITHUB_TOKEN。");
+                            return 5;
+                        }
+
                         Ui.Note("稳定版 " + stableVer + " 基于旧版 Minecraft，与目标 " + Provisioner.TargetVersion +
                                 " 不兼容；自动改用内测 Beta 通道…");
                         ReleaseInfo betaRelease = await ReleaseClient.GetLatestByChannelAsync(ReleaseClient.PackRepo, true).ConfigureAwait(false);
