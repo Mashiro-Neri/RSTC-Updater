@@ -4,6 +4,14 @@ using System.Net.Http;
 
 namespace RstcUpdater
 {
+    /// <summary>代理策略：跟随当前设置 / 强制直连 / 跟随系统代理（用于自动测速）。</summary>
+    internal enum ProxyMode
+    {
+        Configured,
+        Direct,
+        SystemProxy
+    }
+
     /// <summary>统一网络设置：可选 HTTP 代理 + HttpClient 工厂（代理只影响下载，不影响本地逻辑）。</summary>
     internal static class NetworkConfig
     {
@@ -38,7 +46,38 @@ namespace RstcUpdater
 
         public static HttpClient CreateHttpClient(TimeSpan timeout)
         {
+            return CreateHttpClient(timeout, ProxyMode.Configured);
+        }
+
+        /// <summary>按指定代理策略创建客户端；Configured 使用菜单/环境变量设置，Direct 强制直连，SystemProxy 跟随 Windows 系统代理。</summary>
+        public static HttpClient CreateHttpClient(TimeSpan timeout, ProxyMode mode)
+        {
+            HttpClientHandler handler = CreateHandler(mode);
+            HttpMessageHandler top = handler;
+            if (UseMirror)
+            {
+                top = new MirrorHttpHandler(handler);
+            }
+
+            return new HttpClient(top) { Timeout = timeout };
+        }
+
+        internal static HttpClientHandler CreateHandler(ProxyMode mode)
+        {
             var handler = new HttpClientHandler();
+            if (mode == ProxyMode.Direct)
+            {
+                handler.UseProxy = false;
+                return handler;
+            }
+
+            if (mode == ProxyMode.SystemProxy)
+            {
+                handler.UseProxy = true;
+                handler.Proxy = WebRequest.GetSystemWebProxy();
+                return handler;
+            }
+
             if (ProxyUrl != null)
             {
                 if (ProxyUrl.Length == 0)
@@ -58,13 +97,7 @@ namespace RstcUpdater
                 }
             }
 
-            HttpMessageHandler top = handler;
-            if (UseMirror)
-            {
-                top = new MirrorHttpHandler(handler);
-            }
-
-            return new HttpClient(top) { Timeout = timeout };
+            return handler;
         }
     }
 }

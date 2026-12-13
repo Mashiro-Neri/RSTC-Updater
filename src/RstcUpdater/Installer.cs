@@ -107,6 +107,9 @@ namespace RstcUpdater
                     return 5;
                 }
 
+                // 先测速再下载：避免测速时后台已有流量，影响结果。
+                MirrorSpeedTest.PrepareIfNeeded(gameDir);
+
                 PackFetcher.SuppressProgress = true;
                 packTask = PackFetcher.DownloadAssetAsync(gameDir, packAsset);
                 Ui.Note("整合包已在后台并行下载（与原版同时进行，完成后校验）…");

@@ -15,7 +15,12 @@ namespace RstcUpdater
     /// </summary>
     internal sealed class MirrorHttpHandler : DelegatingHandler
     {
-        private const string Bmcl = "https://bmclapi2.bangbang93.com";
+        internal const string BmclApi2 = "https://bmclapi2.bangbang93.com";
+        internal const string BmclApi = "https://bmclapi.bangbang93.com";
+
+        /// <summary>当前使用的镜像根地址；null/空 = 全部走 Mojang 官方。由启动参数或自动测速决定。</summary>
+        internal static string BaseUrl = NetworkConfig.UseMirror ? BmclApi2 : null;
+
         private static readonly string LogPath = Environment.GetEnvironmentVariable("RSTC_MIRROR_LOG");
         private static string _lastVersion;
 
@@ -90,6 +95,12 @@ namespace RstcUpdater
                 return null;
             }
 
+            string bmcl = BaseUrl;
+            if (string.IsNullOrEmpty(bmcl))
+            {
+                return null;
+            }
+
             string host = uri.Host.ToLowerInvariant();
             string path = uri.AbsolutePath;
             if (host == "launchermeta.mojang.com" || host == "launcher.mojang.com")
@@ -97,7 +108,7 @@ namespace RstcUpdater
                 if (path.EndsWith("version_manifest_v2.json", StringComparison.OrdinalIgnoreCase) ||
                     path.EndsWith("version_manifest.json", StringComparison.OrdinalIgnoreCase))
                 {
-                    return new Uri(Bmcl + "/mc/game/version_manifest_v2.json");
+                    return new Uri(bmcl + "/mc/game/version_manifest_v2.json");
                 }
 
                 return null;
@@ -108,7 +119,7 @@ namespace RstcUpdater
                 if (path.EndsWith("version_manifest_v2.json", StringComparison.OrdinalIgnoreCase) ||
                     path.EndsWith("version_manifest.json", StringComparison.OrdinalIgnoreCase))
                 {
-                    return new Uri(Bmcl + "/mc/game/version_manifest_v2.json");
+                    return new Uri(bmcl + "/mc/game/version_manifest_v2.json");
                 }
 
                 if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
@@ -117,7 +128,7 @@ namespace RstcUpdater
                     bool allDigits = name.Length > 0 && name.All(char.IsDigit);
                     if (!allDigits)
                     {
-                        return new Uri(Bmcl + "/version/" + name + "/json");
+                        return new Uri(bmcl + "/version/" + name + "/json");
                     }
                 }
 
@@ -128,10 +139,20 @@ namespace RstcUpdater
             {
                 if (path.EndsWith("/client.jar", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(_lastVersion))
                 {
-                    return new Uri(Bmcl + "/version/" + _lastVersion + "/client");
+                    return new Uri(bmcl + "/version/" + _lastVersion + "/client");
                 }
 
                 return null;
+            }
+
+            if (host == "libraries.minecraft.net")
+            {
+                return new Uri(bmcl + "/maven" + path);
+            }
+
+            if (host == "resources.download.minecraft.net")
+            {
+                return new Uri(bmcl + "/assets" + path);
             }
 
             return null;

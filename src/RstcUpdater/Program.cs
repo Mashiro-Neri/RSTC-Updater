@@ -283,7 +283,12 @@ namespace RstcUpdater
         internal static async Task<int> InstallVanillaAsync(string gameDir)
         {
             AnsiConsole.MarkupLine("[grey]  目标: [/]" + Markup.Escape(gameDir));
-            AnsiConsole.MarkupLine("[grey]  来源: 自动镜像（BMCLAPI）优先，失败回退 Mojang 官方；RSTC_NO_MIRROR=1 可关闭；下载方式里可设置代理[/]");
+            MirrorSpeedTest.Pick source = MirrorSpeedTest.PrepareIfNeeded(gameDir);
+            string sourceText = source.Tested
+                ? "自动测速：" + source.Label
+                : "自动镜像（BMCLAPI）优先，失败回退 Mojang 官方";
+            AnsiConsole.MarkupLine("[grey]  来源: [/]" + Markup.Escape(sourceText) +
+                                   "[grey]；RSTC_NO_MIRROR=1 可关闭；可用 RSTC_VANILLA_SOURCE 指定 auto/bmclapi2/bmclapi/official[/]");
             AnsiConsole.MarkupLine("[grey]  说明: 不下载 Java 运行时（只检测），仅安装游戏本体/库/资源。[/]");
             if (ProgressLine.ParallelRequested)
             {
@@ -299,7 +304,7 @@ namespace RstcUpdater
             var lastReport = Stopwatch.StartNew();
             var sync = new object();
 
-            using (var http = NetworkConfig.CreateHttpClient(TimeSpan.FromSeconds(100)))
+            using (var http = NetworkConfig.CreateHttpClient(TimeSpan.FromSeconds(100), source.Proxy))
             using (var cts = new CancellationTokenSource())
             {
                 int testCancelMs;
@@ -336,14 +341,13 @@ namespace RstcUpdater
                 MinecraftLauncher launcher;
                 try
                 {
-                    launcher = CreateLauncher(gameDir, http);
+                launcher = CreateLauncher(gameDir, http);
                 }
                 catch (Exception ex)
                 {
                     Console.Error.WriteLine("初始化 CmlLib 失败: " + ex);
                     return ExitDependencyBroken;
                 }
-
                 int anyProgress = 0;
                 var waitReporter = new Thread(() =>
                 {

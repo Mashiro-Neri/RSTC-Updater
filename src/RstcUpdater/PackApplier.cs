@@ -321,19 +321,27 @@ namespace RstcUpdater
             PackPlan plan = BuildPlan(gameDir, zipPath, instanceName, options, out zip);
             using (zip)
             {
-                var table = new Table().Border(TableBorder.Rounded);
-                table.AddColumn("项");
-                table.AddColumn("数量");
-                table.AddRow("包内文件（overrides）", plan.PackFiles.Count.ToString());
-                table.AddRow("PCL/ 跳过（用户要求）", plan.PclSkipped.ToString());
-                table.AddRow("启动器配置跳过", plan.LauncherSkipped.ToString());
-                table.AddRow("写入", plan.Writes.Count.ToString() + "（覆盖 " + plan.Overwrites.Count + "，新建 " + plan.NewFiles.Count + "）");
-                table.AddRow("复用（内容一致不重写）", plan.Reused.ToString());
-                table.AddRow("删除", plan.Deletes.Count.ToString() + "（更新模式）");
-                table.AddRow("玩家保留", plan.KeptByUser.Count.ToString());
-                table.AddRow("options/servers 冲突（保留本地）", plan.Conflicts.Count.ToString());
-                table.AddRow("版本", plan.VersionId + "（tag " + plan.Tag + "）");
-                AnsiConsole.Write(table);
+                var rows = new List<(string, string)>
+                {
+                    ("包内文件", plan.PackFiles.Count.ToString()),
+                    ("写入", plan.Writes.Count + "（覆盖 " + plan.Overwrites.Count + "，新建 " + plan.NewFiles.Count + "）"),
+                    ("复用", plan.Reused + "（内容一致）"),
+                    ("删除", plan.Deletes.Count + "（更新模式）"),
+                    ("玩家保留", plan.KeptByUser.Count.ToString()),
+                    ("同名冲突", plan.Conflicts.Count + "（保留本地）"),
+                    ("版本", plan.VersionId + "（tag " + plan.Tag + "）")
+                };
+                if (plan.PclSkipped > 0)
+                {
+                    rows.Insert(1, ("PCL 配置", plan.PclSkipped + " 个文件已跳过（不覆盖启动器）"));
+                }
+
+                if (plan.LauncherSkipped > 0)
+                {
+                    rows.Insert(1, ("启动器配置", plan.LauncherSkipped + " 个文件已跳过"));
+                }
+
+                Ui.Card("整合包应用", rows);
 
                 foreach (string c in plan.Conflicts)
                 {
@@ -453,14 +461,19 @@ namespace RstcUpdater
                     ? Directory.EnumerateFiles(Path.Combine(instanceFull, "mods"), "*.jar").Count()
                     : 0;
 
-                var result = new Table().Border(TableBorder.Rounded);
-                result.AddColumn("检查");
-                result.AddColumn("结果");
-                result.AddRow("写入缺失", missing.ToString());
-                result.AddRow("删除残留", notDeleted.ToString());
-                result.AddRow("mods/*.jar", mods.ToString());
-                result.AddRow("备份目录", backupRoot);
-                AnsiConsole.Write(result);
+                var verifyRows = new List<(string, string)>
+                {
+                    ("写入缺失", missing.ToString()),
+                    ("删除残留", notDeleted.ToString()),
+                    ("mods/*.jar", mods.ToString())
+                };
+                if (backedUp > 0)
+                {
+                    verifyRows.Add(("备份文件", backedUp + " 个"));
+                    verifyRows.Add(("备份目录", Markup.Escape(Ui.Fit(backupRoot, Ui.W - 16))));
+                }
+
+                Ui.Card("写入校验", verifyRows.ToArray());
 
                 if (missing == 0 && notDeleted == 0)
                 {
