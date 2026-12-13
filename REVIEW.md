@@ -170,6 +170,15 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - 门禁：`validate-pack.ps1` 6/6 → `PACK_VALIDATE=PASS`；本地包 `--install-v1`（RSTC-6.0.1-TEST）与在线稳定通道 `--install-v1`（RSTC-6.0.1-ONLINE）都 `PACK_APPLY=PASS` / exit 0，装出实例 `versionId=6.0.1`、`RSTC_version.txt=v20261213-234000`、mods=120、shaderpacks=8、authme/buddy/last_world/sender-test 均为 0，`PCL/` 只有更新器写的 `Setup.ini`。
 - 发布：整合包仓库 Release `v20261213-234000`「红石镇客户端 6.0.1」，非 Pre-release，资产 digest 与本地 sha256 一致，`releases/latest` 已指向它；README 与 `docs/更新说明-6.0.1.md` 同步。
 - 待用户：用 PCL2/HMCL 起一次 `RSTC-6.0.1` 实例确认中文与 120 mods；`发布检查清单.md` §C 的 0-7 真实 v4→v5 迁移仍待做。
-- **R17（真实风险，未修）**：未认证 GitHub API 403 限流时 `ReleaseClient.GetLatestByChannelAsync` 静默回退本地缓存（本机缓存仍是 11/13 的 5.5）→ `Installer.IsLegacyPackVersion` 判为旧 MC → 自动改走 Beta，实际装出的是 `6.0` 而不是 `6.0.1`，全程无提示。建议：缓存回退时打印缓存时间并警告"可能不是最新"；稳定通道与目标 MC 不符且 API 不可用时改为报错/提示，而不是静默切 Beta；README 补 `RSTC_GITHUB_TOKEN`（代码已支持）。
-- **R18（体验，未修）**：`NetworkConfig.CreateHttpClient` 用默认 `HttpClientHandler`，会继承 WinINET 系统代理（本机 `192.168.5.21:7890`），GitHub 下载被限到 ~50 KB/s，而 `curl --noproxy '*'` 直连 12.4 MB/s；除菜单"自定义代理"外没有 CLI/env 覆盖入口。建议补 `RSTC_HTTP_PROXY`/`RSTC_NO_PROXY` 并写进故障排查。
-- 小瑕疵：`--status <目录>` 在多实例目录里选中的"当前实例"是历史实例（R10-NORMAL），不是刚装的实例；本次验收改用直接读实例文件核对。
+- **R17（真实风险，已修 439c96b，见 §24）**：未认证 GitHub API 403 限流时 `ReleaseClient.GetLatestByChannelAsync` 静默回退本地缓存（本机缓存仍是 11/13 的 5.5）→ `Installer.IsLegacyPackVersion` 判为旧 MC → 自动改走 Beta，实际装出的是 `6.0` 而不是 `6.0.1`，全程无提示。修法：缓存回退时打印缓存时间并警告"可能不是最新"；稳定通道与目标 MC 不符且 API 不可用时改为报错 exit 5，而不是静默切 Beta；README 补 `RSTC_GITHUB_TOKEN`。
+- **R18（体验，已修 439c96b，见 §24）**：`NetworkConfig.CreateHttpClient` 用默认 `HttpClientHandler`，会继承 WinINET 系统代理（本机 `192.168.5.21:7890`），GitHub 下载被限到 ~50 KB/s，而 `curl --noproxy '*'` 直连 12.4 MB/s；除菜单"自定义代理"外没有 CLI/env 覆盖入口。修法：`RSTC_HTTP_PROXY`/`RSTC_NO_PROXY`，菜单代理留空=强制直连，写进 README 故障排查。
+- 小瑕疵（已修 439c96b）：`--status <目录>` 在多实例目录里选中的"当前实例"是历史实例（R10-NORMAL），不是刚装的实例；现改为仅当 `LastGameDir` 与该目录一致才用记录，否则按 `RSTC_version.txt`（无则目录时间）取最新实例。
+
+## 24. v5.0.1 发布与真实自更新 / 0-7 迁移验收（2026-12-14）
+
+- 修复 R17/R18/实例选中（439c96b），版本号升 5.0.1；Release 构建 0 警告 0 错误。
+- 回归：smoke 32/32、menu 12/12、language 12/12（证据 `evidence/v1/*/f03fb5b53db601e8735f7dd8bac5d71c3aa27f78/`）；R17 用 `RSTC_GITHUB_API_BASE=http://127.0.0.1:1/` 验证缓存警告，把缓存改成 5.5 后 `--install-v1` 正确中止 exit 5，随后恢复缓存。
+- 打包：`RSTC-Updater-5.0.1.zip` 1,947,387 B，sha256 `6613A086EFE2C4973D5F558C46AFAE4504B4B7F11E8F2582C47616933CA84932`；`validate-pack.ps1 -Kind updater` PASS。已发 GitHub Release v5.0.1（latest，资产 digest 一致）。
+- **E1 真实自更新**：gh 下载 5.0.0 官方 zip（1,946,556 B）→ `--check-self` 匿名 API 被 403 限流时**显示“已是最新”**（旧缓存），设 `RSTC_GITHUB_TOKEN` 后看到 v5.0.1；`--self-update-apply` 经镜像下载、校验一致、备份 20 文件后自动替换为 5.0.1+439c96b。→ 遗留运营风险：v5.0.0 用户若遇匿名限流将看不到 5.0.1，需在公告/群内置顶下载链接。
+- **E2 真实回滚**：5.0.0 副本 + `RSTC_SELFUPDATE_FORCE_FAIL=1` → 版本保持 5.0.0、20 文件恢复、`%TEMP%\rstc-selfupdate-error.txt` 有记录、无 `.rstc-tmp` 残留。
+- **0-7 真实 v4→v5 迁移**：源为玩家旧实例 `红石镇客户端1.21.10\versions\红石镇客户端`（144 存档/43 截图/config 302 文件）；目标 6.0.1 实例。未加 `--overwrite` 时检测到 options.txt/servers.dat 同名即拒（exit 2）；确认覆盖后迁移 189 文件/388.0MiB，`MIGRATE=PASS`，备份 `rstc-backup\migrate_20261214_004002_236`，目标截图 43、存档 144 齐全。

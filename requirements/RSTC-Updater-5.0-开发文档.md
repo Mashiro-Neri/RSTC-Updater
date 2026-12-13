@@ -638,7 +638,7 @@ CmlLib 内置 `MinecraftJavaPathResolver` 只枚举 `.minecraft/runtime`，不�
 | 0-4 5.5 真实包安装 | **已通过完整链路（22 条断言）**：`--fetch-pack` 下载 609,837,724 B / 82.3 s → sha256 与 Release digest 一致 → 426 overrides（跳过 4 个 `PCL/`）→ 422 文件 / 127 mod → **逐文件 SHA256 422/422** → Tag 保留（幂等/玩家数据更新后仍为 Tag）→ 玩家数据保护；**峰值实测 1,238,372,352 B** | `evidence/stage0/pack-0-4/b5bb95b…/` |
 | 0-5 测试包更新链路 | **已通过（47 条断言）**：A6/A7 + D1（中断注入→journal→可证伪回滚→重跑）+ D2（dry-run 不写盘）+ D3（干净目录 4 次更新留 3 份）+ H5（备份缺失时回滚 fail-closed、Trim 保护失败备份）+ M3（包内启动器配置/DH 文件保护） | `evidence/stage0/pack-0-5/b5bb95b…/`（第 3 版） |
 | 0-6 复用/并行 | **PARTIAL**：复用已实测（CmlLib warm 0 增量；pack 幂等 422 全复用）；并行由 CmlLib `ParallelGameInstaller` 默认提供（并发=核数），**未做 A/B 量化** | 0-1/0-4 证据 |
-| 0-7 v4 手动迁移 | **指南已产出**：`requirements/v4到v5迁移指南.md`（含 v4 自更新坑与占位资产方案、回滚）；待 v5 Release 后用户实测 | — |
+| 0-7 v4 手动迁移 | **已验证**：指南 `requirements/v4到v5迁移指南.md`；2026-12-14 用玩家旧实例（144 存档/43 截图/config）迁到 6.0.1 实例，189 文件/388.0MiB，`MIGRATE=PASS`，备份 `rstc-backup/migrate_20261214_004002_236`，旧实例未改动；同名文件默认拒绝覆盖 | `REVIEW.md` §24 |
 
 **阶段 0 修正的设计假设**：① CmlLib 默认安装器会下 Java，必须移除 `JavaFileExtractor`；② `SevenZip.dll` 是托管 DLL，不是原生；③ BMCLAPI 实测比官方慢，只作备用；④ 产物是 exe + config + 16 DLL，"单文件"未验证；⑤ 5.5 实包 overrides 顶层含 `PCL/` 与 `resourcepacks/`、`shaderpacks/`（原文档只列 4 项，已更正；`PCL/` 由更新器跳过）。
 
@@ -652,11 +652,11 @@ CmlLib 内置 `MinecraftJavaPathResolver` 只枚举 `.minecraft/runtime`，不�
 | 0-4 | 下载→sha256→应用→逐文件 422/422→峰值实测 | **PASS** |
 | 0-5 | 47 条断言（含 H5/M3/M11 回归） | **PASS** |
 | 0-6 | 复用 PASS；并行未量化 | PARTIAL（按 §9 通过标准“明确放弃量化”） |
-| 0-7 | 迁移指南已产出；v5 Release 实测未做 | awaiting-user |
+| 0-7 | 真实 v4→v5 迁移 PASS（189 文件/388.0MiB，备份与旧实例保护均验证） | **PASS**（2026-12-14） |
 
 **独立审查**：0-1 经 3 轮 PASS；0-2…0-7 经 3 轮审查，第 3 轮 PASS（`evidence/stage0/review/20261111_2308/`）。
-**对外状态**：`demo-awaiting-user`（0-7 与 V1 真实 Release 路径需 6.0/v5 发布后实测；不得标 verified）。
-**下一步**：V1 实现（安装 / 整包更新 / 自更新 / 白名单迁移 / 关键文件检查 + 交互菜单）。
+**对外状态**：`demo-awaiting-user`（0-1…0-7 与 V1 自更新 E1/E2 均已实测；仍待用户用 PCL2/HMCL 启动 6.0.1 实例确认，不得标 verified）。
+**下一步**：用户双启动器验收；V1 收尾（公告 v5.0.1 下载链接与限流说明）。
 
 ---
 
