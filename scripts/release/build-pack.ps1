@@ -15,7 +15,11 @@ param(
     [string]$Minecraft = '26.3',
     [string]$FabricLoader = '0.20.1',
     [string]$Name = '红石镇客户端 6.0',
-    [string]$Summary = '正式版 26.3, Fabric 0.20.1'
+    [string]$Summary = '正式版 26.3, Fabric 0.20.1',
+    # 额外入包目录（相对版本目录，例如 shaderpacks）
+    [string[]]$ExtraIncludeDirs = @(),
+    # 从 staging 中剔除的相对路径（支持通配符，形如 config/authme.jsonc、fancymenu_data/buddy/*）
+    [string[]]$ExcludeRelativePaths = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,7 +31,7 @@ if (-not (Test-Path -LiteralPath $src)) {
     exit 2
 }
 
-$includeDirs = @('mods', 'config', 'resourcepacks', 'emotes', 'fancymenu_data', 'data', 'defaultconfigs', 'schematics')
+$includeDirs = @('mods', 'config', 'resourcepacks', 'emotes', 'fancymenu_data', 'data', 'defaultconfigs', 'schematics') + $ExtraIncludeDirs
 $includeFiles = @('options.txt', 'servers.dat')
 
 $staging = Join-Path $env:TEMP ("rstc-pack-{0}-{1}" -f $VersionId, (Get-Date -Format 'yyyyMMdd_HHmmss'))
@@ -67,6 +71,22 @@ try {
         $copiedBytes += $len
         $report += ("add   {0,-15} {1,5} files {2,8:F1} KiB" -f $file, 1, ($len / 1KB))
     }
+
+    # 剔除个人痕迹 / 不该发布的文件（在 staging 副本上操作，不碰源目录）
+    $removed = New-Object System.Collections.Generic.List[string]
+    foreach ($pattern in $ExcludeRelativePaths) {
+        $prefixLen = $overrides.Length + 1
+        $hits = Get-ChildItem -LiteralPath $overrides -Recurse -File -Force |
+            Where-Object { (($_.FullName.Substring($prefixLen)) -replace '\\', '/') -like $pattern }
+        foreach ($hit in $hits) {
+            $rel = ($hit.FullName.Substring($prefixLen)) -replace '\\', '/'
+            Remove-Item -LiteralPath $hit.FullName -Force
+            $removed.Add($rel)
+            $copiedFiles--
+            $copiedBytes -= $hit.Length
+        }
+    }
+    foreach ($rel in $removed) { $report += "drop  $rel" }
 
     $index = [ordered]@{
         game          = 'minecraft'
