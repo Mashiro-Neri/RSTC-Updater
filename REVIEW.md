@@ -162,3 +162,14 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - R16B：取消不再重试（exit 130 直接中止并 abort 整合包）；获取 Release 前立即提示、该阶段 Ctrl+C 可在返回后取消；已完整整合包 sha256 一致时复用；本地 zip 不再显示第 4 步/下载源；README/发布说明改为实测口径。
 - **自更新 E1/E2 真机发现并修复真实 Bug**：SelfUpdater.ApplyAsync 误用 `tempBase/zip` 路径（下载实际在 `.rstc-tmp/`），E1 曾 FileNotFound；改为使用 DownloadAssetAsync 返回值后，本地 mock Release 测通：E1 5.0.0→5.0.1 替换成功；E2 强制替换失败→回滚、版本保持 5.0.0、错误记录生成。
 - 测试用 API 覆盖：`RSTC_GITHUB_API_BASE`、`RSTC_PREFERRED_MIRROR`、`--self-update-apply`、`RSTC_SELFUPDATE_FORCE_FAIL`（仅测试）。
+
+## 23. 6.0.1 正式版发布（2026-12-13/14）
+
+- 重打：源 `E:\其他文件\红石镇客户端\红石镇客户端26.3\.minecraft\versions\红石镇客户端`（只读）→ `RSTC-6.0.1.zip` 363,446,562 B / 346.6 MiB / 568 条目，sha256 `40E772B238204C9B812D58C971E15E519A0B9F72D66CE68819551FBA3139E04C`；overrides 543 文件（mods 120、shaderpacks 8、resourcepacks 8、config 229、emotes 172、fancymenu_data 6、data 1 + options.txt/servers.dat）。
+- 个人痕迹已剔：`config/authme.jsonc`、`fancymenu_data/last_world.fmdata`、`fancymenu_data/buddy/*`；另剔除 `emotecraft-music-0.6.8-sender-test.jar`。`build-pack.ps1` 新增 `-ExtraIncludeDirs` / `-ExcludeRelativePaths`（在 staging 副本上剔除，不碰源目录）。
+- 门禁：`validate-pack.ps1` 6/6 → `PACK_VALIDATE=PASS`；本地包 `--install-v1`（RSTC-6.0.1-TEST）与在线稳定通道 `--install-v1`（RSTC-6.0.1-ONLINE）都 `PACK_APPLY=PASS` / exit 0，装出实例 `versionId=6.0.1`、`RSTC_version.txt=v20261213-234000`、mods=120、shaderpacks=8、authme/buddy/last_world/sender-test 均为 0，`PCL/` 只有更新器写的 `Setup.ini`。
+- 发布：整合包仓库 Release `v20261213-234000`「红石镇客户端 6.0.1」，非 Pre-release，资产 digest 与本地 sha256 一致，`releases/latest` 已指向它；README 与 `docs/更新说明-6.0.1.md` 同步。
+- 待用户：用 PCL2/HMCL 起一次 `RSTC-6.0.1` 实例确认中文与 120 mods；`发布检查清单.md` §C 的 0-7 真实 v4→v5 迁移仍待做。
+- **R17（真实风险，未修）**：未认证 GitHub API 403 限流时 `ReleaseClient.GetLatestByChannelAsync` 静默回退本地缓存（本机缓存仍是 11/13 的 5.5）→ `Installer.IsLegacyPackVersion` 判为旧 MC → 自动改走 Beta，实际装出的是 `6.0` 而不是 `6.0.1`，全程无提示。建议：缓存回退时打印缓存时间并警告"可能不是最新"；稳定通道与目标 MC 不符且 API 不可用时改为报错/提示，而不是静默切 Beta；README 补 `RSTC_GITHUB_TOKEN`（代码已支持）。
+- **R18（体验，未修）**：`NetworkConfig.CreateHttpClient` 用默认 `HttpClientHandler`，会继承 WinINET 系统代理（本机 `192.168.5.21:7890`），GitHub 下载被限到 ~50 KB/s，而 `curl --noproxy '*'` 直连 12.4 MB/s；除菜单"自定义代理"外没有 CLI/env 覆盖入口。建议补 `RSTC_HTTP_PROXY`/`RSTC_NO_PROXY` 并写进故障排查。
+- 小瑕疵：`--status <目录>` 在多实例目录里选中的"当前实例"是历史实例（R10-NORMAL），不是刚装的实例；本次验收改用直接读实例文件核对。
