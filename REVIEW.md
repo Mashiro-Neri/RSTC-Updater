@@ -335,3 +335,39 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
   - `PackFetcher.GetWithConnectTimeoutAsync` 只给「拿到响应头」限时 25 秒，超时即判该源失败、切换下一镜像；正文下载保留 60 秒无数据切换。
 - 验证：修复前卡死日志 `evidence/acceptance/20261214_pack-connect/install-pack-connect-hang.log`；修复后完整安装 exit 0，日志显示「整合包 2%→29%」时原版仍在核对，随后整合包先「完成」、原版继续下载（`install-parallel-ok.log`）；smoke 32/32。
 - 部署：稳定目录换 `5.0.6+5a8eb34…`（旧文件 `_bak-5.0.6c`），未新建 Release。
+
+## 29. 5.3.0 旧实例迁移重做（2026-12-15）
+
+### 29.1 背景
+
+- 用户实际问题：旧 `.minecraft` 与新版不在同一游戏目录（甚至另一台机器搬来的目录）时，原实现只扫描「同一 `.minecraft` 下其他实例」，且向导没有来源路径入口；用户还需要预览体积、明确同名文件策略、看到可核对的进度。
+
+### 29.2 实现（`Migration.cs` 重写 + `Menu.MigrateAction` 四步向导 + CLI）
+
+- 来源解析：`Migration.ResolveSources(path)` 接受 `.minecraft` 根、`versions` 目录或实例目录；实例判定 = 含 `options.txt` / `mods/` / `saves/` / `RSTC_version.txt`。`DiscoverSources` 仍列同目录实例；外部来源与上次选择（`AppConfig.LastMigrateSource`）合并进候选，去重按绝对路径。
+- 类别与目标：白名单不变（存档、截图、地图/小地图含 `XaeroWaypoints*`、DH 缓存、设置与键位）；所有操作改为「源实例绝对路径 → 目标实例绝对路径」；源与目标重叠（相同/互相包含）直接拒绝。
+- 冲突策略 `ConflictMode`：
+  - `Backup`（默认）：目标同名且内容不同 → 先复制到 `<游戏目录>/rstc-backup/migrate_<时间戳>/files/<相对路径>` 再覆盖；
+  - `Skip`：只补缺失，同名（无论内容）跳过；
+  - `Abort`：只要存在内容不同的同名文件即停止，不写盘；
+  - 内容相同（长度 + SHA-256，>8 MiB 只比长度）一律计入「跳过（内容相同）」，不产生备份。
+- 进度：`ProgressLine.DrawTransfer` 显示字节进度、文件计数、当前文件名、速度与剩余；回调按 80 ms 节流。`Migration.Run` 接受 `Func<bool> cancelled`（菜单接 `Tui.CancelRequested`），取消/异常都会删除本次新建文件并按备份恢复被覆盖文件，备份目录保留。
+- 校验与报告：每个文件复制后校验长度，≤8 MiB 再比 SHA-256；每次运行写 `rstc-backup/migrate_*/report.json`（来源、目标、策略、类别统计、跳过/备份/校验计数、起止时间、耗时、结果）。
+- CLI：`--migrate-v1 <游戏目录> --from-path <路径> --to <实例> [--mode abort|skip|backup] [--categories ...]`；`--from` 与 `--from-path` 二选一；旧的 `--overwrite` 等价 `--mode backup`，不带则等价 `abort`。多实例路径返回 exit 4 并列出实例目录。
+- 菜单：1/4 目标实例 → 2/4 来源（同目录实例 / 外部候选 / 浏览文件夹 / 手动路径）→ 3/4 类别预览（名称、文件数、体积、目标同名数）+「全部迁移 / 自定义」→ 4/4 冲突策略（仅同名 >0）→ 确认卡（来源路径、目标、类别、文件数、体积、同名数与策略）→ 字节进度 → 结果卡（耗时、跳过、备份、报告路径）；脚本模式保持「来源 → 类别 → y」顺序，兼容 `menu-smoke`。
+
+### 29.3 验证（2026-12-15，构建 `13d681d` + 工作树）
+
+- 构建 0 警告 0 错误（`C:\Temp\rstc-build-530`）。
+- `smoke.ps1 -GameDir C:\Temp\rstc-full3`：32/32（含默认拒绝 exit 2、`--overwrite` 备份、只读目标失败回滚）。
+- `menu-smoke`：12/12（安装 → 关键文件 → 迁移 1 个存档 → 自更新）；`language-smoke`：12/12。
+- 外部来源实测（`C:\Temp\rstc-mig530`）：`.minecraft` 之外的旧实例，`--from-path ... --mode backup` → exit 0，6 个文件 / 2.0 MiB，备份 2 个同名文件，`report.json` 写入；再次运行为 6 个「内容相同」跳过；`skip` 模式保留目标 `options.txt` 不被覆盖；`abort` 模式 exit 2 且备份目录数量不变。
+- 失败回滚实测（`C:\Temp\rstc-mig530b`）：目标截图只读 → 复制失败，已创建文件删除、被覆盖文件恢复、`迁移失败…已回滚`、exit 2，备份目录保留。
+- 证据：`evidence/v1/{smoke,menu-smoke,language-smoke}/13d681da832dc10901143a03357858a3c20e324a/`。
+
+### 29.4 已知限制与后续
+
+- 预览表的「同名」按存在计数；`Abort` 运行时才按内容区分（全相同则不拦截）。
+- 校验对大文件只比长度；不做断点续传/跨盘 rename 优化；失败回滚依赖备份完整可读。
+- 迁移报告只在本地；不做「从备份一键还原」入口（回滚自动发生，手动还原仍需按目录复制）。
+- 未创建 GitHub Release（按 §28.4 发布纪律，需用户确认）。

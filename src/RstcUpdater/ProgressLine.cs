@@ -81,6 +81,94 @@ namespace RstcUpdater
             Console.Out.Flush();
         }
 
+        /// <summary>按字节进度的单行（迁移等大文件场景）：标签 + 进度条 + 百分比 + MB + 文件数 + 当前文件 + 剩余。</summary>
+        public static void DrawTransfer(string label, long doneBytes, long totalBytes, int doneFiles, int totalFiles,
+            string current, TimeSpan elapsed)
+        {
+            int percent = totalBytes > 0 ? (int)Math.Min(100, doneBytes * 100L / totalBytes) : 0;
+            const int barWidth = 24;
+            int filled = Math.Max(0, Math.Min(barWidth, percent * barWidth / 100));
+            double speed = elapsed.TotalSeconds > 0.2 ? doneBytes / elapsed.TotalSeconds / 1048576.0 : 0;
+            string eta = "--:--";
+            if (speed > 0.02 && totalBytes > doneBytes)
+            {
+                int seconds = (int)Math.Min(359999, (totalBytes - doneBytes) / 1048576.0 / speed);
+                eta = TimeSpan.FromSeconds(seconds).ToString("mm\\:ss");
+            }
+
+            string head = "\r  " + label + " [";
+            string tail = string.Format("] {0,3}%  {1:F1}/{2:F1} MiB  {3}/{4}  {5:F1} MB/s  剩余 {6}",
+                percent, doneBytes / 1048576.0, totalBytes / 1048576.0,
+                doneFiles, totalFiles, speed, eta);
+            string suffix = string.IsNullOrEmpty(current) ? "" : "  " + current;
+            int width = SafeWindowWidth();
+            if (width > 0)
+            {
+                int used = VisibleLength(head) + barWidth + VisibleLength(tail);
+                suffix = TruncateToWidth(suffix, Math.Max(0, width - used - 2));
+            }
+
+            Console.ForegroundColor = ConsoleColor.Gray;
+            Console.Write(head);
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.Write(new string('█', filled));
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write(new string('░', barWidth - filled));
+            Console.ForegroundColor = ConsoleColor.Gray;
+            Console.Write(tail);
+            if (suffix.Length > 0)
+            {
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                Console.Write(suffix);
+            }
+
+            Console.ResetColor();
+            int length = VisibleLength(head) + barWidth + VisibleLength(tail) + VisibleLength(suffix);
+            if (_lastLength > length)
+            {
+                Console.Write(new string(' ', _lastLength - length));
+            }
+
+            _lastLength = length;
+            Console.Out.Flush();
+        }
+
+        private static int SafeWindowWidth()
+        {
+            try
+            {
+                return Console.WindowWidth;
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
+        private static string TruncateToWidth(string text, int maxWidth)
+        {
+            if (string.IsNullOrEmpty(text) || maxWidth <= 0)
+            {
+                return "";
+            }
+
+            int width = 0;
+            var builder = new System.Text.StringBuilder();
+            foreach (char c in text)
+            {
+                int charWidth = c >= 0x2E80 ? 2 : 1;
+                if (width + charWidth > maxWidth)
+                {
+                    break;
+                }
+
+                builder.Append(c);
+                width += charWidth;
+            }
+
+            return builder.ToString();
+        }
+
         /// <summary>按“文件数”计数的进度行（迁移等无法预知字节数的场景）。</summary>
         public static void DrawCount(string label, int done, int total, string extra = null)
         {

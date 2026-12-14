@@ -1430,7 +1430,7 @@ namespace RstcUpdater
                 return;
             }
 
-            Ui.Step(1, 2, "选择实例");
+            Ui.Step(1, 4, "选择目标实例");
             var instances = FindInstances(gameDir);
             string target = null;
             if (!string.IsNullOrEmpty(config.LastInstance) && instances.Contains(config.LastInstance))
@@ -1456,113 +1456,301 @@ namespace RstcUpdater
 
             config.LastInstance = target;
             config.Save();
+            string targetDir = Path.Combine(gameDir, "versions", target);
 
-            var sources = Migration.FindSources(gameDir, target);
-            if (sources.Count == 0)
+            Ui.Step(2, 4, "选择旧实例来源");
+            var candidates = Migration.DiscoverSources(gameDir, target);
+            string lastSource = config.LastMigrateSource;
+            if (!string.IsNullOrWhiteSpace(lastSource) && Directory.Exists(lastSource))
             {
-                AnsiConsole.MarkupLine("[yellow]同一游戏目录下没有可迁移的旧实例[/]");
-                AnsiConsole.MarkupLine("[grey]提示：跨 .minecraft 目录的迁移暂未实现（V1 后续）。[/]");
-                return;
-            }
-
-            string from = sources.Count == 1 ? sources[0] : SelectPrompt("选择要迁移的旧实例:", sources);
-            if (from == null)
-            {
-                return;
-            }
-
-            Ui.Step(2, 2, "迁移内容与确认");
-            string scope = SelectPrompt("迁移内容:", new[]
-            {
-                "全部迁移（推荐）· 存档 / 配置 / 资源 / 光影",
-                "自定义选择类别",
-                "返回菜单"
-            });
-            if (scope == null || scope == "返回菜单")
-            {
-                return;
-            }
-
-            List<Migration.Category> chosen;
-            if (scope.StartsWith("全部", StringComparison.Ordinal))
-            {
-                chosen = Migration.Categories.ToList();
-            }
-            else
-            {
-                var categoryNames = Migration.Categories.Select(c => c.Name).ToList();
-                var chosenNames = MultiPrompt("选择要迁移的类别（类别内全选）:", categoryNames);
-                chosen = Migration.Categories.Where(c => chosenNames.Contains(c.Name)).ToList();
-                if (chosen.Count == 0)
+                foreach (var item in Migration.ResolveSources(lastSource))
                 {
-                    return;
+                    if (!SamePath(item.Dir, targetDir) && !candidates.Any(c => SamePath(c.Dir, item.Dir)))
+                    {
+                        candidates.Add(item);
+                    }
                 }
             }
 
-            string sourceDir = Path.Combine(gameDir, "versions", from);
-            long estimate = Migration.EstimateSize(sourceDir, chosen);
-            int conflicts = Migration.CountConflicts(gameDir, from, target, chosen);
-            int fileCount = Migration.CountOperations(gameDir, from, target, chosen);
-            if (conflicts > 0)
+            var labels = candidates.Select(c => c.IsExternal ? "外部: " + c.Name + " — " + c.Dir : c.Name).ToList();
+            const string browseLabel = "浏览文件夹…";
+            const string manualLabel = "手动输入路径…";
+            labels.Add(browseLabel);
+            labels.Add(manualLabel);
+            labels.Add("返回菜单");
+
+            string picked = SelectPrompt("选择要迁移的旧实例:", labels);
+            if (picked == null || picked == "返回菜单")
             {
-                AnsiConsole.MarkupLine("[yellow]目标实例已有 " + conflicts +
-                                       " 个同名文件；确认后会先备份这些文件到 rstc-backup/migrate_* 再覆盖。[/]");
+                return;
             }
 
+            MigrationSource source;
+            if (picked == browseLabel)
+            {
+                string folder = NativePicker.PickFolder(gameDir);
+                source = ChooseSourceFromPath(folder, targetDir);
+            }
+            else if (picked == manualLabel)
+            {
+                string path = TextPromptInput("输入旧 .minecraft 或实例目录（b 返回）:", null, false);
+                source = ChooseSourceFromPath(path, targetDir);
+            }
+            else
+            {
+                source = candidates[labels.IndexOf(picked)];
+            }
+
+            if (source == null)
+            {
+                return;
+            }
+
+            if (SamePath(source.Dir, targetDir))
+            {
+                Ui.Note("来源与目标实例相同，已取消。", true);
+                return;
+            }
+
+            config.LastMigrateSource = source.Dir;
+            config.Save();
+
+            Ui.Step(3, 4, "迁移内容与同名文件");
+            var stats = Migration.Analyze(source, targetDir, Migration.Categories);
+            var categoryLabels = stats.Select(s => ScriptMode
+                ? s.Category.Name
+                : s.Category.Name + " · " + s.Files + " 文件 / " + (s.Bytes / 1048576.0).ToString("F1") + " MiB" +
+                  (s.Existing > 0 ? " · 同名 " + s.Existing : "")).ToList();
+
+            List<Migration.Category> chosen;
+            if (!ScriptMode)
+            {
+                Ui.Card("可迁移内容", stats.Select(s => (s.Category.Name,
+                    s.Files + " 个文件 / " + (s.Bytes / 1048576.0).ToString("F1") + " MiB" +
+                    (s.Existing > 0 ? "，目标同名 " + s.Existing + " 个" : ""))).ToList());
+            }
+
+            if (ScriptMode)
+            {
+                var names = MultiPrompt("选择要迁移的类别（类别内全选）:", categoryLabels);
+                chosen = stats.Where(s => names.Any(n => n.StartsWith(s.Category.Name, StringComparison.Ordinal)))
+                    .Select(s => s.Category).ToList();
+            }
+            else
+            {
+                string scope = SelectPrompt("迁移内容:", new[]
+                {
+                    "全部迁移（推荐，含 Distant Horizons 缓存）",
+                    "自定义选择类别",
+                    "返回菜单"
+                });
+                if (scope == null || scope == "返回菜单")
+                {
+                    return;
+                }
+
+                if (scope.StartsWith("全部", StringComparison.Ordinal))
+                {
+                    chosen = Migration.Categories.ToList();
+                }
+                else
+                {
+                    var names = MultiPrompt("选择要迁移的类别（类别内全选）:", categoryLabels);
+                    chosen = stats.Where(s => names.Any(n => n.StartsWith(s.Category.Name, StringComparison.Ordinal)))
+                        .Select(s => s.Category).ToList();
+                }
+            }
+
+            if (chosen.Count == 0)
+            {
+                Ui.Note("没有选择任何类别，已取消。");
+                return;
+            }
+
+            var chosenStats = Migration.Analyze(source, targetDir, chosen);
+            int files = chosenStats.Sum(s => s.Files);
+            long bytes = chosenStats.Sum(s => s.Bytes);
+            int conflicts = chosenStats.Sum(s => s.Existing);
+            if (files == 0)
+            {
+                Ui.Note("所选类别在来源实例中没有文件，已取消。", true);
+                return;
+            }
+
+            ConflictMode mode = ConflictMode.Backup;
+            if (conflicts > 0 && !ScriptMode)
+            {
+                string policy = SelectPrompt("目标已有 " + conflicts + " 个同名文件，怎么处理:", new[]
+                {
+                    "覆盖前备份（推荐）· 可回滚",
+                    "跳过同名文件 · 只补缺失",
+                    "停止迁移 · 不写任何文件",
+                    "返回菜单"
+                });
+                if (policy == null || policy == "返回菜单")
+                {
+                    return;
+                }
+
+                if (policy.StartsWith("跳过", StringComparison.Ordinal))
+                {
+                    mode = ConflictMode.Skip;
+                }
+                else if (policy.StartsWith("停止", StringComparison.Ordinal))
+                {
+                    mode = ConflictMode.Abort;
+                }
+            }
+
+            Ui.Step(4, 4, "确认并迁移");
+            string modeText = mode == ConflictMode.Backup ? "覆盖前备份" : mode == ConflictMode.Skip ? "跳过同名" : "发现同名就停止";
             Ui.Card("迁移确认", new[]
             {
-                ("源实例", Markup.Escape(from)),
+                ("来源", Markup.Escape(source.IsExternal ? source.Name + "（外部目录）" : source.Name)),
+                ("来源路径", Markup.Escape(source.Dir)),
                 ("目标实例", Markup.Escape(target)),
                 ("类别", Markup.Escape(string.Join("、", chosen.Select(c => c.Name)))),
-                ("文件数", fileCount + " 个"),
-                ("预计大小", (estimate / 1048576.0).ToString("F1") + " MiB"),
-                ("冲突文件", conflicts > 0 ? "[yellow]" + conflicts + " 个（覆盖前自动备份）[/]" : "无")
+                ("文件数", files + " 个"),
+                ("预计大小", (bytes / 1048576.0).ToString("F1") + " MiB"),
+                ("同名文件", conflicts > 0 ? "[yellow]" + conflicts + " 个（" + modeText + "）[/]" : "无")
             });
-            if (!ConfirmPrompt("开始迁移？（源实例不动）", true))
+            if (!CheckFreeSpace(targetDir, bytes))
+            {
+                return;
+            }
+
+            if (!ConfirmPrompt("开始迁移？（来源实例只读，不改动）", true))
             {
                 return;
             }
 
             try
             {
-                DateTime started = DateTime.Now;
-                bool ok = Migration.Run(gameDir, from, target, chosen, conflicts > 0, out string summary,
-                    (done, total, current) => ProgressLine.DrawCount("迁移文件", done, total, current));
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                long lastPaint = -1000;
+                bool ok = Migration.Run(source, targetDir, chosen, mode,
+                    () => Tui.CancelRequested,
+                    (done, total, doneFiles, totalFiles, current) =>
+                    {
+                        long now = watch.ElapsedMilliseconds;
+                        if (now - lastPaint < 80)
+                        {
+                            return;
+                        }
+
+                        lastPaint = now;
+                        ProgressLine.DrawTransfer("迁移", done, total, doneFiles, totalFiles, current, watch.Elapsed);
+                    },
+                    out MigrationReport report);
                 ProgressLine.Clear();
                 if (ok)
                 {
                     Ui.Card("迁移完成", new[]
                     {
-                        ("源实例", Markup.Escape(from)),
+                        ("来源", Markup.Escape(source.Name)),
                         ("目标实例", Markup.Escape(target)),
-                        ("类别", Markup.Escape(string.Join("、", chosen.Select(c => c.Name)))),
-                        ("文件数", fileCount + " 个"),
-                        ("大小", (estimate / 1048576.0).ToString("F1") + " MiB"),
-                        ("耗时", (DateTime.Now - started).ToString("mm\\:ss")),
-                        ("备份", conflicts > 0
-                            ? "rstc-backup/migrate_*（覆盖前文件）"
-                            : "无（目标无同名文件）")
+                        ("文件数", report.Files + " 个"),
+                        ("大小", (report.Bytes / 1048576.0).ToString("F1") + " MiB"),
+                        ("耗时", report.Elapsed),
+                        ("跳过", (report.SkippedIdentical + report.SkippedExisting) + " 个"),
+                        ("备份", report.BackedUp > 0 ? report.BackedUp + " 个 / rstc-backup/migrate_*" : "无")
                     });
-                    Ui.Note("源实例未改动；需要回退时可从备份目录手动恢复。");
-                    AnsiConsole.WriteLine(summary);
+                    Ui.Note("来源实例未改动；迁移报告：" + (report.ReportPath ?? "未写入"));
+                }
+                else if (report.Cancelled)
+                {
+                    Ui.Card("迁移已取消", new[]
+                    {
+                        ("说明", "已回滚本次写入"),
+                        ("处理", Markup.Escape(report.Message ?? ""))
+                    });
                 }
                 else
                 {
                     Ui.Card("迁移未完成", new[]
                     {
-                        ("原因", Markup.Escape(summary)),
-                        ("处理", "目标实例已按备份回滚，源实例未改动")
+                        ("原因", Markup.Escape(report.Message ?? "未知")),
+                        ("处理", "目标实例已按备份回滚，来源实例未改动")
                     });
+                    if (!string.IsNullOrEmpty(report.BackupRoot) && Directory.Exists(report.BackupRoot))
+                    {
+                        Ui.Note("备份保留在：" + report.BackupRoot);
+                    }
                 }
             }
             catch (Exception ex)
             {
+                ProgressLine.Clear();
                 Ui.Card("迁移失败", new[]
                 {
                     ("异常", Markup.Escape(ex.GetType().Name)),
                     ("信息", Markup.Escape(ex.Message))
                 });
             }
+        }
+
+        /// <summary>把用户给的路径解析成唯一的旧实例；多实例时再让用户选。</summary>
+        private static MigrationSource ChooseSourceFromPath(string path, string targetDir)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return null;
+            }
+
+            var resolved = Migration.ResolveSources(path);
+            if (resolved.Count == 0)
+            {
+                Ui.Note("该路径下没有找到可迁移实例（需包含 options.txt、mods 或 saves）。", true);
+                return null;
+            }
+
+            resolved = resolved.Where(s => !SamePath(s.Dir, targetDir)).ToList();
+            if (resolved.Count == 0)
+            {
+                Ui.Note("该路径只包含目标实例自身，已取消。", true);
+                return null;
+            }
+
+            if (resolved.Count == 1)
+            {
+                return resolved[0];
+            }
+
+            var labels = resolved.Select(s => s.Name + " — " + s.Dir).ToList();
+            string picked = SelectPrompt("该目录下有多个实例，选择来源:", labels);
+            return picked == null ? null : resolved[labels.IndexOf(picked)];
+        }
+
+        private static bool CheckFreeSpace(string targetDir, long bytes)
+        {
+            try
+            {
+                string root = Path.GetPathRoot(Path.GetFullPath(targetDir));
+                var drive = new DriveInfo(root);
+                long free = drive.AvailableFreeSpace;
+                if (bytes + 200L * 1024 * 1024 <= free)
+                {
+                    return true;
+                }
+
+                Ui.Note("目标磁盘剩余 " + (free / 1048576.0).ToString("F0") + " MiB，小于迁移大小 + 200 MiB 余量。", true);
+                return ConfirmPrompt("空间可能不足，仍要继续？", false);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+
+        private static bool SamePath(string left, string right)
+        {
+            if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right))
+            {
+                return false;
+            }
+
+            return string.Equals(Path.GetFullPath(left).TrimEnd('\\'), Path.GetFullPath(right).TrimEnd('\\'),
+                StringComparison.OrdinalIgnoreCase);
         }
 
         private static async Task SelfUpdateActionAsync()

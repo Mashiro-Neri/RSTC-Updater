@@ -21,6 +21,9 @@ namespace RstcUpdater
         /// <summary>自定义镜像地址（MirrorIndex == -2 时生效）。</summary>
         public string CustomMirror;
 
+        /// <summary>上次迁移使用的旧实例目录（外部来源时便于再次选择）。</summary>
+        public string LastMigrateSource;
+
         public static string ConfigDir
         {
             get
@@ -68,6 +71,7 @@ namespace RstcUpdater
 
                 config.MirrorIndex = GetInt(root, "mirrorIndex", -1);
                 config.CustomMirror = GetString(root, "customMirror");
+                config.LastMigrateSource = GetString(root, "lastMigrateSource");
             }
             catch (Exception)
             {
@@ -90,6 +94,7 @@ namespace RstcUpdater
                     ["proxyUrl"] = ProxyUrl,
                     ["mirrorIndex"] = MirrorIndex,
                     ["customMirror"] = CustomMirror,
+                    ["lastMigrateSource"] = LastMigrateSource,
                     ["savedAt"] = DateTime.Now.ToString("o")
                 };
                 File.WriteAllText(ConfigPath, root.ToJsonString(), new UTF8Encoding(false));

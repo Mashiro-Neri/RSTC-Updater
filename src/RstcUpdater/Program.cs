@@ -888,8 +888,10 @@ namespace RstcUpdater
 
             string gameDir = args[1];
             string from = null;
+            string fromPath = null;
             string to = null;
             bool overwrite = false;
+            string modeText = null;
             List<string> keys = null;
             for (int i = 2; i < args.Length; i++)
             {
@@ -898,8 +900,14 @@ namespace RstcUpdater
                     case "--from":
                         from = NextArgument(args, ref i, "--from");
                         break;
+                    case "--from-path":
+                        fromPath = NextArgument(args, ref i, "--from-path");
+                        break;
                     case "--to":
                         to = NextArgument(args, ref i, "--to");
+                        break;
+                    case "--mode":
+                        modeText = NextArgument(args, ref i, "--mode");
                         break;
                     case "--categories":
                         keys = NextArgument(args, ref i, "--categories")
@@ -913,9 +921,14 @@ namespace RstcUpdater
                 }
             }
 
-            if (string.IsNullOrEmpty(from) || string.IsNullOrEmpty(to))
+            if (string.IsNullOrEmpty(to))
             {
-                throw new UsageException("--migrate-v1 需要 --from 与 --to");
+                throw new UsageException("--migrate-v1 需要 --to");
+            }
+
+            if (string.IsNullOrEmpty(from) == string.IsNullOrEmpty(fromPath))
+            {
+                throw new UsageException("--migrate-v1 需要 --from 或 --from-path（二选一）");
             }
 
             var categories = keys == null || keys.Count == 0
@@ -926,15 +939,104 @@ namespace RstcUpdater
                 throw new UsageException("没有匹配的迁移类别");
             }
 
-            try
+            ConflictMode mode;
+            if (string.IsNullOrEmpty(modeText))
             {
-                if (!Migration.Run(gameDir, from, to, categories, overwrite, out string summary))
+                mode = overwrite ? ConflictMode.Backup : ConflictMode.Abort;
+            }
+            else
+            {
+                switch (modeText.Trim().ToLowerInvariant())
                 {
-                    Console.Error.WriteLine(summary);
+                    case "abort":
+                    case "stop":
+                        mode = ConflictMode.Abort;
+                        break;
+                    case "skip":
+                        mode = ConflictMode.Skip;
+                        break;
+                    case "backup":
+                    case "overwrite":
+                        mode = ConflictMode.Backup;
+                        break;
+                    default:
+                        throw new UsageException("--mode 只支持 abort/skip/backup: " + modeText);
+                }
+            }
+
+            MigrationSource source;
+            if (!string.IsNullOrEmpty(fromPath))
+            {
+                var resolved = Migration.ResolveSources(fromPath);
+                if (resolved.Count == 0)
+                {
+                    Console.Error.WriteLine("在 " + fromPath + " 下没有找到可迁移实例（需包含 options.txt、mods 或 saves）。");
                     return 2;
                 }
 
-                Console.WriteLine(summary);
+                if (resolved.Count > 1)
+                {
+                    Console.Error.WriteLine("该路径下有多个实例，请直接指定实例目录：");
+                    foreach (var item in resolved)
+                    {
+                        Console.Error.WriteLine("  " + item.Dir);
+                    }
+
+                    return 4;
+                }
+
+                source = resolved[0];
+            }
+            else
+            {
+                source = new MigrationSource
+                {
+                    Root = gameDir,
+                    Name = from,
+                    Dir = Path.Combine(gameDir, "versions", from),
+                    IsExternal = false
+                };
+            }
+
+            string targetDir = Path.Combine(gameDir, "versions", to);
+            if (!Directory.Exists(targetDir))
+            {
+                Console.Error.WriteLine("目标实例不存在: " + targetDir);
+                return 2;
+            }
+
+            try
+            {
+                DateTime started = DateTime.Now;
+                long lastPaint = -1000;
+                bool ok = Migration.Run(source, targetDir, categories, mode,
+                    null,
+                    (done, total, doneFiles, totalFiles, current) =>
+                    {
+                        if (Console.IsOutputRedirected)
+                        {
+                            return;
+                        }
+
+                        long now = (long)(DateTime.Now - started).TotalMilliseconds;
+                        if (now - lastPaint < 100)
+                        {
+                            return;
+                        }
+
+                        lastPaint = now;
+                        ProgressLine.DrawTransfer("迁移", done, total, doneFiles, totalFiles, current,
+                            DateTime.Now - started);
+                    },
+                    out MigrationReport report);
+                ProgressLine.Clear();
+                if (!ok)
+                {
+                    Console.Error.WriteLine(report.Message);
+                    return report.Cancelled ? 130 : 2;
+                }
+
+                Console.WriteLine(report.Message);
             }
             catch (Exception ex)
             {
