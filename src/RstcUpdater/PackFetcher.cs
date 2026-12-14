@@ -54,6 +54,24 @@ namespace RstcUpdater
         /// <summary>并行下载时抑制本模块自己的进度/提示输出，由调用方统一展示。</summary>
         public static bool SuppressProgress;
 
+        private static readonly object CandidateCacheGate = new object();
+        private static string _cachedAutoUrl;
+        private static List<KeyValuePair<string, string>> _cachedAutoOrder;
+
+        /// <summary>
+        /// 提前跑整合包镜像测速并打印结果（不计入 SuppressProgress 的后台阶段）。
+        /// 之后后台下载会直接复用缓存的顺序，避免“测速完成后静默卡住几秒”。
+        /// </summary>
+        public static void PrepareMirror(string url)
+        {
+            if (PreferredMirror != -1 || string.IsNullOrEmpty(url))
+            {
+                return;
+            }
+
+            BuildCandidates(url);
+        }
+
         /// <summary>原版安装失败时请求中止后台整合包下载。</summary>
         public static volatile bool AbortRequested;
 
@@ -418,11 +436,25 @@ namespace RstcUpdater
                 };
             }
 
-            var measured = new List<(KeyValuePair<string, string> Candidate, double Speed)>();
-            foreach (var candidate in all)
+            lock (CandidateCacheGate)
             {
-                double speed = ProbeSpeed(candidate.Key);
-                measured.Add((candidate, speed));
+                if (_cachedAutoOrder != null && string.Equals(_cachedAutoUrl, url, StringComparison.Ordinal))
+                {
+                    return new List<KeyValuePair<string, string>>(_cachedAutoOrder);
+                }
+            }
+
+            var measured = new List<(KeyValuePair<string, string> Candidate, double Speed)>();
+            if (!SuppressProgress)
+            {
+                AnsiConsole.MarkupLine("[grey]  整合包镜像测速（" + all.Count + " 个源并行，约 3 秒）…[/]");
+            }
+
+            Task<double>[] probeTasks = all.Select(c => Task.Run(() => ProbeSpeed(c.Key))).ToArray();
+            Task.WaitAll(probeTasks);
+            for (int i = 0; i < all.Count; i++)
+            {
+                measured.Add((all[i], probeTasks[i].Result));
             }
 
             string report = string.Join(" · ", measured.Select(m =>
@@ -441,6 +473,12 @@ namespace RstcUpdater
             {
                 AnsiConsole.MarkupLine("[cyan]下载源[/] 自动测速选择 " + Markup.Escape(ordered[0].Value) +
                                        (best > 0 ? "（" + best.ToString("F1") + " MiB/s）" : "（测速失败，按顺序尝试）"));
+            }
+
+            lock (CandidateCacheGate)
+            {
+                _cachedAutoUrl = url;
+                _cachedAutoOrder = ordered;
             }
 
             return ordered;

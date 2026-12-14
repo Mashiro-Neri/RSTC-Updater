@@ -1555,6 +1555,9 @@ namespace RstcUpdater
             if (candidates.Count == 0)
             {
                 AnsiConsole.MarkupLine("[green]没有未完成的更新[/]");
+                AnsiConsole.MarkupLine("[grey]  已检查：" +
+                                       Markup.Escape(Path.Combine(gameDir, "versions")) + "[/]");
+                AnsiConsole.MarkupLine("[grey]  回滚只针对中断/失败的整包更新；取消下载或已完成的更新不会留下回滚点。[/]");
                 return;
             }
 

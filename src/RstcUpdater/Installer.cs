@@ -109,6 +109,8 @@ namespace RstcUpdater
 
                 // 先测速再下载：避免测速时后台已有流量，影响结果。
                 MirrorSpeedTest.PrepareIfNeeded(gameDir);
+                // 整合包镜像也在这里先测并显示结果；后台下载直接复用，避免静默卡顿。
+                PackFetcher.PrepareMirror(packAsset.Url);
 
                 PackFetcher.SuppressProgress = true;
                 packTask = PackFetcher.DownloadAssetAsync(gameDir, packAsset);

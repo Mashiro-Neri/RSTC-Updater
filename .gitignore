@@ -24,3 +24,8 @@ src/**/obj/
 
 # 运行证据（本地保留、不入库：含本机绝对路径）
 evidence/
+
+# Agent tooling artifacts (local only)
+.omo/
+**/.codegraph/
+**/.omo/
