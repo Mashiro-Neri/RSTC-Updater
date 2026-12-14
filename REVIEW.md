@@ -309,3 +309,8 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - 真实安装 2（`C:\Temp\rstc-test506b`，日志 `evidence/acceptance/20261214_install-5.0.6/install.log`）：本次网络下 5 个探针全部超时，界面明确显示「测速：… 失败」并「测速失败，按顺序尝试」，下载仍按 GitHub 直连完成（`PACK_APPLY=PASS`、`EXIT=0`）——说明探针失败不再表现为 0.0，也不阻塞下载。
 - 产物：`RSTC-Updater-5.0.6.zip` 1,954,116 B，sha256 `B2E941043AF6D18A322F61BE82B97DA903144E6D7F4D9813236D9F2293B77C5B`；`PACK_VALIDATE=PASS`（checks=3）；tag `v5.0.6`；Release digest 一致。
 - 部署：稳定目录换 5.0.6（旧文件备份 `_bak-5.0.6`），`--check-self` 显示 当前 5.0.6 / 远端 v5.0.6 / 已是最新。
+
+### 28.4 发布纪律（用户要求，2026-12-14）
+
+- 用户指出不应为每个小修复自动创建 Release；已按用户选择删除 `v5.0.2`–`v5.0.5` 的 Release 与 tag（`gh release delete --cleanup-tag`），Releases 仅保留 `v5.0.6`。
+- 以后更新器 Release 必须先征得用户确认再创建 tag/Release；本地打包先给用户 zip 路径，由用户决定发布。
