@@ -236,7 +236,7 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - 构建：`dotnet build -c Release` 0 警告 0 错误；exe 238,080 B。
 - 回归（提交 `e386848`）：smoke 32/32、menu 12/12、language 12/12（证据 `evidence/v1/smoke|menu-smoke|language-smoke/e386848…/`）。
 - 真实全量安装（5.0.4 同源二进制）：`--install-v1 C:\Temp\rstc-install504 --instance RSTC-504 --beta` exit 0；原版 90 s / 936.1 MiB / 10.3 MiB/s；整合包 60 s / 5.7 MiB/s；`PACK_APPLY=PASS`、`INSTALL_VERIFY=PASS`；日志中「原版下载完成」之后不再出现计时线程输出（W1 实测）。
-- 附加：stdin 重定向（空输入文件）无参数启动 exit 0、无 stderr；`--status` 696 ms（懒代理探测生效）。
+- 附加：stdin 重定向（空输入文件）无参数启动 exit 0、无 stderr；`--status` 696 ms（懒代理探测生效）。注：该数字为未加关键文件扫描时的单次测量；5.0.5 复测含关键文件扫描为 2.2–2.3 s（见 §27.2），以 §27 为准。
 
 ### 26.3 发布与部署
 
@@ -246,3 +246,43 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 ### 26.4 待用户
 
 - 用 `启动.bat` 双击跑一次菜单安装/更新，确认新的 Ctrl+C、重定向与提示落地；PCL2/HMCL 启动 6.0.1 已由用户确认（`evidence/acceptance/20261214_launch-6.0.1/`）。
+
+## 27. v5.0.5 —— R17 独立审查与收尾（2026-12-14）
+
+### 27.1 R17 审查结论
+
+独立审查（reviewer-504，只读，范围 `e386848` + `427beb2`，基线 `f723aaa`）结论 **PASS-with-WARN**，无 FAIL。R16 的 W1–W5/W7–W9 全部确认闭合，脚本模式提示顺序、`--help/--status` 不联网、退出码 130/8/5 无回归；同时提出 7 项 W：
+
+| 项 | 问题 | 处置 |
+|---|---|---|
+| W-A | TUI 中取消安装回菜单后仍要按一次键 | 5.0.5：操作结束检测 `Tui.CancelRequested` 为真直接退出菜单 |
+| W-B | `Main` 不载入保存的代理，菜单设置的 `proxyUrl` 对命令行模式不生效 | 5.0.5：入口 `ApplySavedConfig()` 载入并应用（与菜单一致，配置优先于环境变量） |
+| W-C | 菜单无“恢复跟随系统代理”入口 | 5.0.5：代理输入支持 `auto` / `跟随系统`，清空指定代理 |
+| W-D | 交付说明写“17 个 .cs”，实际 20 个 | 已改为 20 |
+| W-E | “代理自检 | 进程启动”与懒探测矛盾 | 改为“首次联网时（懒探测）” |
+| W-F | “第 12 轮独立审查”与 R16 不符 | 改为 R16/R17 |
+| W-G | `--status` 696 ms、stdin 重定向、真实安装无仓库内原始证据 | 5.0.5 补 `evidence/release/5.0.5/`（facts、status 计时、stdin 重定向输出）；安装日志已在 `evidence/acceptance/20261214_install-5.0.4/` |
+
+### 27.2 验证（提交 `bfa45ea`）
+
+- 构建：`dotnet build -c Release` 0 警告 0 错误；exe 238,080 B，`ProductVersion 5.0.5+bfa45ea429a2d3c147a525e571988adacded130d`。
+- 回归：smoke 32/32、menu 12/12、language 12/12（证据 `evidence/v1/smoke|menu-smoke|language-smoke/bfa45ea…/`）。
+- stdin 重定向：空输入无参数启动 exit 0，stderr 0 字节（`evidence/release/5.0.5/stdin-redirect.*`）。
+- `--status`：2,326 / 2,260 / 2,168 ms，含关键文件扫描；此前 696 ms 为未加扫描的测量，已作废（`evidence/release/5.0.5/status-*.txt`）。
+- `--check-self`（部署后）：当前 5.0.5 / 远端 v5.0.5 / 已是最新。
+
+### 27.3 发布与部署
+
+- tag `v5.0.5`（`bfa45ea`）；`RSTC-Updater-5.0.5.zip` 1,953,686 B，sha256 `2327381F76840326BD04A568564DD336C61A5253DBD978DFADFAEBEDB36D64B6`；`validate-pack -Kind updater` PASS（checks=3）；zip 内 20 个文件、无 `PCL/`、exe ProductVersion 与 tag 一致。
+- GitHub Release `v5.0.5`（正式版）资产 digest 与本地一致：https://github.com/Mashiro-Neri/RSTC-Updater/releases/tag/v5.0.5
+- 稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\` 已换 5.0.5（保留用户两个启动 bat，旧版备份 `_bak-5.0.5`）。
+
+### 27.4 剩余已知限制
+
+- 自动测速仍串行探测 5 个候选（约 5 s，先打印提示）；镜像选择不持久化（每次默认自动测速）。
+- 自更新成功后仍走 `Environment.Exit(0)`（跳过 TUI 收尾，进程随即退出）。
+- 5.0.5 只改交互/配置载入，未重跑完整安装；真实安装数据沿用 5.0.4（936.1 MiB / 90 s / 10.3 MiB/s，两项 PASS）。
+
+### 27.5 待用户
+
+- 双击 `启动.bat` 复测：取消安装后应直接回退出/菜单，不再多按一次键；菜单里设代理后命令行模式也生效。

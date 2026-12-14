@@ -23,7 +23,7 @@
 | v1-install | `RstcUpdater.exe --install-v1 <游戏目录> [--instance <名>] [--zip <本地包>]` | 2026-11-12 夹具包成功；Release 路径在 6.0 前正确拦截 5.5（exit 5，不建实例） |
 | v1-update | `RstcUpdater.exe --update-v1 <游戏目录> --instance <名> [--zip <本地包>] [--dry-run]` | 2026-11-12 计划预览/实际更新/越界 zip exit 7 均通过 |
 | v1-migrate | `RstcUpdater.exe --migrate-v1 <游戏目录> --from <源> --to <目标> [--categories ...] [--overwrite]` | 2026-11-12 默认拒绝覆盖/覆盖前备份/失败回滚通过 |
-| v1-self | `RstcUpdater.exe --check-self` | 2026-12-14 5.0.4 / 远端 v5.0.4；E1（5.0.0→5.0.1 真实替换）与 E2（强制失败回滚）PASS |
+| v1-self | `RstcUpdater.exe --check-self` | 2026-12-14 5.0.5 / 远端 v5.0.5；E1（5.0.0→5.0.1 真实替换）与 E2（强制失败回滚）PASS |
 | provision | `RstcUpdater.exe --provision <游戏目录> [--reuse] [--mod-src <mods>]` | 2026-11-11：A2/A1/B 结构 + 隔离配置保留实测通过 |
 | pack | `RstcUpdater.exe --pack <游戏目录> --zip <包> --instance <名> [--update] [--dry-run]` | 2026-11-11：0-5 **47 条**断言通过（含 H5/M3 回归） |
 | fetch-pack | `RstcUpdater.exe --fetch-pack <游戏目录> --release-json <json> --instance <名>` | 2026-11-11：真实 5.5 包下载+sha256+422 文件内容校验通过 |
