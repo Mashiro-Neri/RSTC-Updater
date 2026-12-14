@@ -8,6 +8,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Spectre.Console;
 
@@ -53,6 +54,9 @@ namespace RstcUpdater
 
         /// <summary>并行下载时抑制本模块自己的进度/提示输出，由调用方统一展示。</summary>
         public static bool SuppressProgress;
+
+        /// <summary>当前正在尝试的下载源名称（连接阶段给进度条显示用）。</summary>
+        public static volatile string ActiveSource;
 
         private static readonly object CandidateCacheGate = new object();
         private static string _cachedAutoUrl;
@@ -293,14 +297,18 @@ namespace RstcUpdater
         {
             List<KeyValuePair<string, string>> candidates = BuildCandidates(url);
             Exception last = null;
+            LastBytes = 0;
+            LastTotal = expectedSize;
             foreach (var candidate in candidates)
             {
+                ActiveSource = candidate.Value;
+                LastBytes = 0;
                 string partial = dest + ".part";
                 try
                 {
                     TryDelete(partial);
                     using (var http = NetworkConfig.CreateHttpClient(TimeSpan.FromMinutes(10)))
-                    using (var response = await http.GetAsync(candidate.Key, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
+                    using (var response = await GetWithConnectTimeoutAsync(http, candidate.Key, 25).ConfigureAwait(false))
                     {
                         if (!response.IsSuccessStatusCode)
                         {
@@ -542,6 +550,31 @@ namespace RstcUpdater
                 return -1;
             }
         }
+        /// <summary>只给“拿到响应头”设上限：连接挂着不动时尽快换源，正文下载仍走 60 秒无数据检测。</summary>
+        private static async Task<HttpResponseMessage> GetWithConnectTimeoutAsync(HttpClient http, string url, int seconds)
+        {
+            using (var cts = new CancellationTokenSource())
+            {
+                Task<HttpResponseMessage> task = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                Task completed = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(seconds))).ConfigureAwait(false);
+                if (completed != task)
+                {
+                    cts.Cancel();
+                    try
+                    {
+                        await task.ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                    }
+
+                    throw new TimeoutException("连接 " + seconds + " 秒无响应，切换下载源");
+                }
+
+                return await task.ConfigureAwait(false);
+            }
+        }
+
         private static void RenderPackProgress(string source, long done, long total, TimeSpan elapsed)
         {
             double speed = elapsed.TotalSeconds > 0 ? done / 1048576.0 / elapsed.TotalSeconds : 0;

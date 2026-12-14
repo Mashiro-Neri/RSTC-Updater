@@ -15,6 +15,8 @@ namespace RstcUpdater
         private static string _vSummary = "", _pSummary = "";
         private static int _vanillaWaitSeconds;
         private static int _fileDone, _fileTotal;
+        private static int _packConnectSeconds;
+        private static string _packSource = "";
         private static readonly object RenderGate = new object();
 
         public static bool Parallel
@@ -87,6 +89,8 @@ namespace RstcUpdater
             _vSummary = _pSummary = "";
             _vanillaWaitSeconds = 0;
             _fileDone = _fileTotal = 0;
+            _packConnectSeconds = 0;
+            _packSource = "";
         }
 
         /// <summary>原版下载尚未产生字节时（CmlLib 正在核对本地文件），每秒刷新已等待秒数。</summary>
@@ -103,6 +107,17 @@ namespace RstcUpdater
             {
                 _fileDone = done;
                 _fileTotal = total;
+            }
+            DrawParallel();
+        }
+
+        /// <summary>整合包还没收到第一个字节（正在连接镜像/等响应）时显示「连接中 Ns · 源」。</summary>
+        public static void SetPackConnecting(int seconds, string source)
+        {
+            lock (RenderGate)
+            {
+                _packConnectSeconds = seconds;
+                _packSource = source ?? "";
             }
             DrawParallel();
         }
@@ -197,8 +212,13 @@ namespace RstcUpdater
                         : _fileTotal >= 50
                             ? "核对 " + _fileDone + "/" + _fileTotal
                             : _vanillaWaitSeconds >= 3 ? "核对文件 " + _vanillaWaitSeconds + "s" : "准备中";
-                string shortLine = string.Format("\r  原版 {0}  整合包 {1}%  合计 {2:F1} MB/s   ",
-                    vShort, Percent(_pDone, _pTotal),
+                string pShort = _pFinished
+                    ? "完成"
+                    : _pTotal > 0
+                        ? Percent(_pDone, _pTotal) + "%"
+                        : _packConnectSeconds >= 2 ? "连接中 " + _packConnectSeconds + "s" : "准备中";
+                string shortLine = string.Format("\r  原版 {0}  整合包 {1}  合计 {2:F1} MB/s   ",
+                    vShort, pShort,
                     (_vFinished ? 0 : _vSpeed) + (_pFinished ? 0 : _pSpeed));
                 Console.Write(shortLine);
                 _lastLength = shortLine.Length;
@@ -224,7 +244,9 @@ namespace RstcUpdater
                 : _pTotal > 0
                     ? string.Format("{0,3}%  {1:F0}/{2:F0}MB", Percent(_pDone, _pTotal),
                         _pDone / 1048576.0, _pTotal / 1048576.0)
-                    : "准备中";
+                    : _packConnectSeconds >= 2
+                        ? "连接中 " + _packConnectSeconds + "s" + (string.IsNullOrEmpty(_packSource) ? "" : " · " + _packSource)
+                        : "准备中";
             string tail = string.Format("   合计 {0:F1} MB/s   ",
                 (_vFinished ? 0 : _vSpeed) + (_pFinished ? 0 : _pSpeed));
 

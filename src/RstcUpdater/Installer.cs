@@ -1,7 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Spectre.Console;
 
@@ -114,6 +116,7 @@ namespace RstcUpdater
 
                 PackFetcher.SuppressProgress = true;
                 packTask = PackFetcher.DownloadAssetAsync(gameDir, packAsset);
+                StartPackWatch(packTask);
                 Ui.Note("整合包已在后台并行下载（与原版同时进行，完成后校验）…");
             }
             }
@@ -344,6 +347,32 @@ namespace RstcUpdater
             {
                 return false;
             }
+        }
+
+        /// <summary>后台整合包长时间没有字节时，把「准备中」刷新成「连接中 Ns · 源」，避免看起来卡死。</summary>
+        private static void StartPackWatch(Task<string> packTask)
+        {
+            var watch = Stopwatch.StartNew();
+            var thread = new Thread(() =>
+            {
+                while (!packTask.IsCompleted)
+                {
+                    try
+                    {
+                        if (ProgressLine.Parallel && PackFetcher.LastBytes == 0 && watch.ElapsedMilliseconds > 1500)
+                        {
+                            ProgressLine.SetPackConnecting((int)watch.Elapsed.TotalSeconds, PackFetcher.ActiveSource);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                    }
+
+                    Thread.Sleep(1000);
+                }
+            });
+            thread.IsBackground = true;
+            thread.Start();
         }
 
         /// <summary>等待后台整合包下载，并在等待期间显示进度（原版下载完成后）。</summary>
