@@ -325,3 +325,13 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
   - `Installer` 对不完整实例提示「（会先核对本地已有文件，核对阶段不产生下载字节，可能停留几十秒）」。
 - 验证：复制用户中断目录到 `C:\Temp\rstc-prep508` 完整安装，exit 0，`INSTALL_VERIFY=PASS`、`PACK_APPLY=PASS`；日志中核对计数从 498/4594 递增到 1123/5219 后进入下载，原版增量 221.8 MiB、耗时 1 分 01 秒；smoke 32/32。证据 `evidence/acceptance/20261214_prepare-check/`。
 - 部署：稳定目录换 `5.0.6+68b5258…`（旧文件 `_bak-5.0.6b`），未新建 Release。
+
+### 28.6 整合包「准备中」连接卡死（2026-12-14 追加）
+
+- 用户反馈：原版已在下载（35%、6.5 MB/s），整合包一直「准备中」，问两者是否并行。
+- 实测复现（`5a8eb34` 之前）：整合包后台线程显示「连接中 241–243 秒」仍无第一个字节，原版同期已到 87% —— 不是线程串行，而是 `GetAsync` 对 GitHub 直连的 TCP/TLS 连接挂死，旧代码 `HttpClient.Timeout` 为 10 分钟，期间界面只有「准备中」。
+- 修复：
+  - `Installer.StartPackWatch` 每秒把「连接中 Ns · 源名」刷到进度条（`PackFetcher.ActiveSource`）。
+  - `PackFetcher.GetWithConnectTimeoutAsync` 只给「拿到响应头」限时 25 秒，超时即判该源失败、切换下一镜像；正文下载保留 60 秒无数据切换。
+- 验证：修复前卡死日志 `evidence/acceptance/20261214_pack-connect/install-pack-connect-hang.log`；修复后完整安装 exit 0，日志显示「整合包 2%→29%」时原版仍在核对，随后整合包先「完成」、原版继续下载（`install-parallel-ok.log`）；smoke 32/32。
+- 部署：稳定目录换 `5.0.6+5a8eb34…`（旧文件 `_bak-5.0.6c`），未新建 Release。
