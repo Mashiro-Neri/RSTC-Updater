@@ -139,7 +139,8 @@ namespace RstcUpdater
             {
                 if (File.Exists(Path.Combine(gameDir, "versions", Provisioner.TargetVersion, Provisioner.TargetVersion + ".json")))
                 {
-                    AnsiConsole.MarkupLine("[yellow]检测到 26.3 不完整（上次中断），继续补齐…[/]");
+                    AnsiConsole.MarkupLine("[yellow]检测到 26.3 不完整（上次中断），继续补齐…[/]" +
+                                           "[grey]（会先核对本地已有文件，核对阶段不产生下载字节，可能停留几十秒）[/]");
                 }
 
                 int code = -1;

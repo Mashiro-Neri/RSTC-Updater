@@ -328,6 +328,7 @@ namespace RstcUpdater
             long lastBytes = 0;
             long totalBytes = 0;
             var lastReport = Stopwatch.StartNew();
+            var lastFilePaint = Stopwatch.StartNew();
             var sync = new object();
 
             using (var http = NetworkConfig.CreateHttpClient(TimeSpan.FromSeconds(100), source.Proxy))
@@ -383,7 +384,13 @@ namespace RstcUpdater
                     while (System.Threading.Volatile.Read(ref anyProgress) == 0 &&
                            wait.Elapsed < TimeSpan.FromSeconds(120))
                     {
-                        if (!ProgressLine.Parallel)
+                        if (ProgressLine.Parallel)
+                        {
+                            // 并行模式下进度条由 CmlLib 事件驱动；准备阶段没有字节事件，
+                            // 这里每秒刷新“核对文件 Ns”，避免看起来卡死。
+                            ProgressLine.SetVanillaWait((int)wait.Elapsed.TotalSeconds);
+                        }
+                        else
                         {
                             Console.Out.Write("\r  正在连接下载服务器…已等待 " + (int)wait.Elapsed.TotalSeconds + "s   ");
                             Console.Out.Flush();
@@ -402,6 +409,14 @@ namespace RstcUpdater
                     {
                         files = e.ProgressedTasks;
                         totalFiles = e.TotalTasks;
+                    }
+
+                    // CmlLib 真正下载前会先核对/排队 5000+ 个文件，这个阶段没有字节事件；
+                    // 把文件计数刷到进度条上，避免“准备中”看起来卡死（节流到每 500ms 一次）。
+                    if (ProgressLine.Parallel && lastFilePaint.ElapsedMilliseconds >= 500)
+                    {
+                        lastFilePaint.Restart();
+                        ProgressLine.SetVanillaFiles(e.ProgressedTasks, e.TotalTasks);
                     }
                 };
 

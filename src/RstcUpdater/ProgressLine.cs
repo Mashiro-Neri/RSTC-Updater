@@ -13,6 +13,9 @@ namespace RstcUpdater
         private static double _vSpeed, _pSpeed;
         private static bool _vFinished, _pFinished;
         private static string _vSummary = "", _pSummary = "";
+        private static int _vanillaWaitSeconds;
+        private static int _fileDone, _fileTotal;
+        private static readonly object RenderGate = new object();
 
         public static bool Parallel
         {
@@ -82,6 +85,26 @@ namespace RstcUpdater
             _vSpeed = _pSpeed = 0;
             _vFinished = _pFinished = false;
             _vSummary = _pSummary = "";
+            _vanillaWaitSeconds = 0;
+            _fileDone = _fileTotal = 0;
+        }
+
+        /// <summary>原版下载尚未产生字节时（CmlLib 正在核对本地文件），每秒刷新已等待秒数。</summary>
+        public static void SetVanillaWait(int seconds)
+        {
+            _vanillaWaitSeconds = seconds;
+            DrawParallel();
+        }
+
+        /// <summary>核对阶段没有字节进度，用 CmlLib 的文件计数显示“核对 1262/5225”。</summary>
+        public static void SetVanillaFiles(int done, int total)
+        {
+            lock (RenderGate)
+            {
+                _fileDone = done;
+                _fileTotal = total;
+            }
+            DrawParallel();
         }
 
         public static void UpdateParallelVanilla(long done, long total, double speed)
@@ -147,6 +170,14 @@ namespace RstcUpdater
                 return;
             }
 
+            lock (RenderGate)
+            {
+                DrawParallelCore();
+            }
+        }
+
+        private static void DrawParallelCore()
+        {
             int width;
             try
             {
@@ -159,8 +190,15 @@ namespace RstcUpdater
 
             if (width < 90)
             {
-                string shortLine = string.Format("\r  原版 {0}%  整合包 {1}%  合计 {2:F1} MB/s   ",
-                    Percent(_vDone, _vTotal), Percent(_pDone, _pTotal),
+                string vShort = _vFinished
+                    ? "完成"
+                    : _vTotal > 0
+                        ? Percent(_vDone, _vTotal) + "%"
+                        : _fileTotal >= 50
+                            ? "核对 " + _fileDone + "/" + _fileTotal
+                            : _vanillaWaitSeconds >= 3 ? "核对文件 " + _vanillaWaitSeconds + "s" : "准备中";
+                string shortLine = string.Format("\r  原版 {0}  整合包 {1}%  合计 {2:F1} MB/s   ",
+                    vShort, Percent(_pDone, _pTotal),
                     (_vFinished ? 0 : _vSpeed) + (_pFinished ? 0 : _pSpeed));
                 Console.Write(shortLine);
                 _lastLength = shortLine.Length;
@@ -176,7 +214,11 @@ namespace RstcUpdater
                 : _vTotal > 0
                     ? string.Format("{0,3}%  {1:F0}/{2:F0}MB", Percent(_vDone, _vTotal),
                         _vDone / 1048576.0, _vTotal / 1048576.0)
-                    : "准备中";
+                    : _fileTotal >= 50
+                        ? "核对 " + _fileDone + "/" + _fileTotal
+                        : _vanillaWaitSeconds >= 3
+                            ? "核对文件 " + _vanillaWaitSeconds + "s"
+                            : "准备中";
             string pInfo = _pFinished
                 ? "完成"
                 : _pTotal > 0
