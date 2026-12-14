@@ -67,6 +67,8 @@ namespace RstcUpdater
                 NetworkConfig.ProxyUrl = config.ProxyUrl;
             }
 
+            ApplySavedMirror(config);
+
             string gameDir = ResolveGameDir(config);
             HandleUnfinishedJournals(gameDir);
 
@@ -92,7 +94,7 @@ namespace RstcUpdater
                 "检查实例完整性",
                 "回滚中断的更新",
                 "检查更新器自身更新",
-                "修改游戏目录 / 实例",
+                "目录 / 实例 / 下载源 / 代理",
                 "退出程序"
             };
 
@@ -890,7 +892,7 @@ namespace RstcUpdater
             Ui.Phase("安装到新目录");
             string installMode = SelectPrompt("选择安装方式:", new[]
             {
-                "快速安装（推荐）· 默认实例名 · 稳定版 · 自动测速",
+                "快速安装（推荐）· 默认实例名 · 稳定版 · 用已保存下载源",
                 "自定义安装 · 自己选实例名 / 来源 / 下载方式",
                 "返回菜单"
             });
@@ -910,8 +912,7 @@ namespace RstcUpdater
                 }
 
                 string quickName = NextInstanceName(quickDir, "红石镇客户端");
-                PackFetcher.PreferredMirror = -1;
-                PackFetcher.CustomMirror = null;
+                ApplySavedMirror(config);
                 Environment.SetEnvironmentVariable("RSTC_RELEASE_CHANNEL", "");
                 Ui.Step(2, 2, "确认安装");
                 Ui.Card("快速安装", new[]
@@ -919,7 +920,7 @@ namespace RstcUpdater
                     ("游戏目录", Markup.Escape(quickDir)),
                     ("实例", Markup.Escape(quickName)),
                     ("整合包", "在线下载稳定版"),
-                    ("下载源", "自动测速，选最快的"),
+                    ("下载源", Markup.Escape(DescribeMirror(config))),
                     ("说明", "要改实例名或来源，请用「自定义安装」")
                 });
                 if (!ConfirmPrompt("开始安装？", true))
@@ -1037,84 +1038,31 @@ namespace RstcUpdater
 
                     if (mode.StartsWith("自动测速"))
                     {
-                        PackFetcher.PreferredMirror = -1;
-                        PackFetcher.CustomMirror = null;
+                        SetAutoMirror(config);
                         break;
                     }
 
                     if (mode.StartsWith("手动选择"))
                     {
-                        var mirrorChoices = PackFetcher.MirrorNames
-                            .Select(n => n == "GitHub 直连" ? n + "（可能需要梯子）" : n)
-                            .ToList();
-                        mirrorChoices.Add("自定义");
-                        mirrorChoices.Add("返回");
-                        string mirror = SelectPrompt("请选择:", mirrorChoices);
-                        if (mirror == null || mirror == "返回")
+                        if (ConfigureManualMirror(config))
                         {
-                            continue;
-                        }
-
-                        if (mirror == "自定义")
-                        {
-                            string custom = TextPromptInput("镜像地址（例如 https://gh-proxy.com/；b 返回）:", "", true);
-                            if (custom == null || string.IsNullOrWhiteSpace(custom))
-                            {
-                                continue;
-                            }
-
-                            PackFetcher.CustomMirror = custom.Trim();
-                            PackFetcher.PreferredMirror = -2;
                             break;
                         }
 
-                        if (mirror == "GitHub 直连")
-                        {
-                            mirror = "GitHub 直连（可能需要梯子）";
-                        }
-
-                        int index = Array.IndexOf(PackFetcher.MirrorNames, mirror.Replace("（可能需要梯子）", ""));
-                        PackFetcher.PreferredMirror = index;
-                        break;
+                        continue;
                     }
 
                     if (mode.StartsWith("自定义"))
                     {
-                        string custom = TextPromptInput("镜像地址（例如 https://gh-proxy.com/；b 返回）:", "", true);
-                        if (custom == null || string.IsNullOrWhiteSpace(custom))
+                        if (ConfigureCustomMirror(config))
                         {
-                            continue;
+                            break;
                         }
 
-                        PackFetcher.CustomMirror = custom.Trim();
-                        PackFetcher.PreferredMirror = -2;
-                        break;
-                    }
-
-                    string proxy = TextPromptInput("HTTP 代理（留空=直连，auto=跟随系统，例 http://127.0.0.1:7890；b 返回）:", "", true);
-                    if (proxy == null)
-                    {
                         continue;
                     }
 
-                    string proxyInput = proxy.Trim();
-                    if (string.Equals(proxyInput, "auto", StringComparison.OrdinalIgnoreCase) ||
-                        proxyInput == "跟随系统")
-                    {
-                        NetworkConfig.ProxyUrl = null;
-                        config.ProxyUrl = null;
-                        config.Save();
-                        Ui.Note("已恢复跟随系统代理（auto）");
-                    }
-                    else
-                    {
-                        NetworkConfig.ProxyUrl = proxyInput.Length == 0 ? string.Empty : proxyInput;
-                        config.ProxyUrl = NetworkConfig.ProxyUrl;
-                        config.Save();
-                        Ui.Note(NetworkConfig.ProxyUrl.Length == 0
-                            ? "已关闭代理（直连，不再使用系统代理）"
-                            : "代理已设置并保存：" + NetworkConfig.ProxyUrl);
-                    }
+                    ConfigureProxy(config);
                 }
             }
 
@@ -1668,12 +1616,17 @@ namespace RstcUpdater
         {
             if (string.IsNullOrEmpty(gameDir) || !Directory.Exists(gameDir))
             {
-                AnsiConsole.MarkupLine("[yellow]未定位游戏目录[/]");
+                Ui.Card("回滚未完成更新", new[]
+                {
+                    ("结果", "未定位到游戏目录"),
+                    ("处理", "已检查：" + Markup.Escape(gameDir ?? "(空)")),
+                    ("下一步", "先在“设置”里选择 .minecraft 目录")
+                });
                 return;
             }
 
             string versions = Path.Combine(gameDir, "versions");
-            var candidates = new List<string>();
+            var candidates = new List<(string Name, string Label, string Status)>();
             if (Directory.Exists(versions))
             {
                 foreach (string journalPath in Directory.EnumerateFiles(versions, ".rstc-journal.json", SearchOption.AllDirectories))
@@ -1685,7 +1638,11 @@ namespace RstcUpdater
                         if (string.Equals(status, "writing", StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase))
                         {
-                            candidates.Add(Path.GetFileName(Path.GetDirectoryName(journalPath)));
+                            string name = Path.GetFileName(Path.GetDirectoryName(journalPath));
+                            string label = name + " · " + (string.Equals(status, "writing", StringComparison.OrdinalIgnoreCase)
+                                ? "更新中断（writing）"
+                                : "更新失败（failed）");
+                            candidates.Add((name, label, status));
                         }
                     }
                     catch (Exception)
@@ -1696,34 +1653,315 @@ namespace RstcUpdater
 
             if (candidates.Count == 0)
             {
-                AnsiConsole.MarkupLine("[green]没有未完成的更新[/]");
-                AnsiConsole.MarkupLine("[grey]  已检查：" +
-                                       Markup.Escape(Path.Combine(gameDir, "versions")) + "[/]");
-                AnsiConsole.MarkupLine("[grey]  回滚只针对中断/失败的整包更新；取消下载或已完成的更新不会留下回滚点。[/]");
+                Ui.Card("回滚未完成更新", new[]
+                {
+                    ("结果", "没有需要回滚的更新"),
+                    ("已检查", Markup.Escape(versions)),
+                    ("说明", "只针对中断/失败的整包更新；取消下载或已完成的更新不会留下回滚点")
+                });
                 return;
             }
 
-            candidates.Sort(StringComparer.OrdinalIgnoreCase);
-            string instance = SelectPrompt("选择要回滚的实例:", candidates);
-            if (instance == null)
+            candidates.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+            var chosen = candidates[0];
+            if (candidates.Count > 1)
+            {
+                string label = SelectPrompt("选择要回滚的实例:", candidates.Select(c => c.Label).ToList());
+                if (label == null)
+                {
+                    return;
+                }
+
+                chosen = candidates.First(c => c.Label == label);
+            }
+
+            string instanceDir = Path.Combine(versions, chosen.Name);
+            string journalPath2 = Path.Combine(instanceDir, ".rstc-journal.json");
+            var journal = JsonNode.Parse(File.ReadAllText(journalPath2, Encoding.UTF8)) as JsonObject;
+            string backupRoot = journal?["backupPath"]?.GetValue<string>() ?? "(未记录)";
+            int restoreCount = (journal?["overwrites"]?.AsArray().Count ?? 0) + (journal?["deletes"]?.AsArray().Count ?? 0);
+            int deleteCount = journal?["newFiles"]?.AsArray().Count ?? 0;
+
+            Ui.Step(1, 2, "回滚内容");
+            Ui.Card("回滚确认", new[]
+            {
+                ("实例", Markup.Escape(chosen.Name)),
+                ("状态", string.Equals(chosen.Status, "writing", StringComparison.OrdinalIgnoreCase) ? "更新中断（writing）" : "更新失败（failed）"),
+                ("恢复文件", restoreCount + " 个（用备份覆盖回去）"),
+                ("删除文件", deleteCount + " 个（更新时新增的）"),
+                ("备份位置", Markup.Escape(backupRoot)),
+                ("注意", "会覆盖实例中当前同名文件；备份目录本身会保留")
+            });
+
+            if (!ConfirmPrompt("现在回滚？", true))
             {
                 return;
             }
-            PackApplier.Rollback(gameDir, instance);
+
+            Ui.Step(2, 2, "执行回滚");
+            int code = PackApplier.Rollback(gameDir, chosen.Name);
+            if (code == 0)
+            {
+                Ui.Card("回滚完成", new[]
+                {
+                    ("实例", Markup.Escape(chosen.Name)),
+                    ("恢复文件", restoreCount + " 个"),
+                    ("删除文件", deleteCount + " 个"),
+                    ("状态标记", "journal.status = rolledback"),
+                    ("备份保留", Markup.Escape(backupRoot))
+                });
+                return;
+            }
+
+            Ui.Card("回滚未完成", new[]
+            {
+                ("实例", Markup.Escape(chosen.Name)),
+                ("退出码", code.ToString()),
+                ("处理", code == 7 ? "备份缺失或写入失败，journal 未被标记，可按上方路径人工恢复" : "journal 状态不允许自动回滚"),
+                ("备份", Markup.Escape(backupRoot))
+            });
         }
 
         private static string Settings(AppConfig config, string currentGameDir)
         {
-            string full = ChooseInstallDir(currentGameDir);
-            if (full == null || string.Equals(full, currentGameDir, StringComparison.OrdinalIgnoreCase))
+            while (true)
             {
-                return currentGameDir;
+                string gameDir = string.IsNullOrEmpty(config.LastGameDir) ? currentGameDir : config.LastGameDir;
+                string instance = string.IsNullOrEmpty(config.LastInstance) ? "(未设置)" : config.LastInstance;
+                Ui.Card("设置", new[]
+                {
+                    ("游戏目录", Markup.Escape(gameDir ?? "(未设置)")),
+                    ("默认实例", Markup.Escape(instance)),
+                    ("下载源", Markup.Escape(DescribeMirror(config))),
+                    ("网络代理", Markup.Escape(DescribeProxy()))
+                });
+
+                string pick = SelectPrompt("要修改什么？", new[]
+                {
+                    "修改游戏目录",
+                    "设置默认实例",
+                    "设置下载源",
+                    "设置网络代理",
+                    "返回菜单"
+                });
+                if (pick == null || pick == "返回菜单")
+                {
+                    return gameDir;
+                }
+
+                if (pick == "修改游戏目录")
+                {
+                    string full = ChooseInstallDir(gameDir);
+                    if (full != null && !string.Equals(full, gameDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        config.LastGameDir = full;
+                        config.Save();
+                        Ui.Note("已保存游戏目录：" + full);
+                    }
+
+                    continue;
+                }
+
+                if (pick == "设置默认实例")
+                {
+                    var instances = FindInstances(gameDir);
+                    var choices = instances.Select(i => i + (string.Equals(i, config.LastInstance, StringComparison.OrdinalIgnoreCase) ? "（当前默认）" : "")).ToList();
+                    choices.Add("手动输入实例名");
+                    choices.Add("清除默认实例");
+                    choices.Add("返回");
+                    string choice = SelectPrompt("选择默认实例:", choices);
+                    if (choice == null || choice == "返回")
+                    {
+                        continue;
+                    }
+
+                    if (choice == "清除默认实例")
+                    {
+                        config.LastInstance = null;
+                        config.Save();
+                        Ui.Note("已清除默认实例，下次操作时会重新询问");
+                        continue;
+                    }
+
+                    string name = choice == "手动输入实例名"
+                        ? TextPromptInput("实例名（b 取消）:", "", true)
+                        : choice.Replace("（当前默认）", string.Empty);
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        continue;
+                    }
+
+                    config.LastInstance = name.Trim();
+                    config.Save();
+                    Ui.Note("已保存默认实例：" + config.LastInstance);
+                    continue;
+                }
+
+                if (pick == "设置下载源")
+                {
+                    string mode = SelectPrompt("选择下载源:", new[]
+                    {
+                        "自动测速 - 选最快的",
+                        "手动选择 - 自己挑镜像",
+                        "自定义镜像地址",
+                        "返回"
+                    });
+                    if (mode == null || mode == "返回")
+                    {
+                        continue;
+                    }
+
+                    if (mode.StartsWith("自动测速"))
+                    {
+                        SetAutoMirror(config);
+                    }
+                    else if (mode.StartsWith("手动选择"))
+                    {
+                        ConfigureManualMirror(config);
+                    }
+                    else
+                    {
+                        ConfigureCustomMirror(config);
+                    }
+
+                    continue;
+                }
+
+                ConfigureProxy(config);
+            }
+        }
+
+        private static string DescribeMirror(AppConfig config)
+        {
+            if (PackFetcher.PreferredMirror == -2 && !string.IsNullOrEmpty(PackFetcher.CustomMirror))
+            {
+                return "自定义 " + PackFetcher.CustomMirror;
             }
 
-            config.LastGameDir = full;
+            int index = PackFetcher.PreferredMirror;
+            if (index >= 0 && index < PackFetcher.MirrorNames.Length)
+            {
+                return PackFetcher.MirrorNames[index];
+            }
+
+            return "自动测速";
+        }
+
+        private static void ApplySavedMirror(AppConfig config)
+        {
+            if (config.MirrorIndex == -2 && !string.IsNullOrEmpty(config.CustomMirror))
+            {
+                PackFetcher.PreferredMirror = -2;
+                PackFetcher.CustomMirror = config.CustomMirror;
+                return;
+            }
+
+            if (config.MirrorIndex >= 0 && config.MirrorIndex < PackFetcher.MirrorNames.Length)
+            {
+                PackFetcher.PreferredMirror = config.MirrorIndex;
+                PackFetcher.CustomMirror = null;
+                return;
+            }
+
+            PackFetcher.PreferredMirror = -1;
+            PackFetcher.CustomMirror = null;
+        }
+
+        private static string DescribeProxy()
+        {
+            if (NetworkConfig.ProxyUrl == null)
+            {
+                return "跟随系统代理";
+            }
+
+            return NetworkConfig.ProxyUrl.Length == 0 ? "直连（不使用代理）" : NetworkConfig.ProxyUrl;
+        }
+
+        private static void SetAutoMirror(AppConfig config)
+        {
+            PackFetcher.PreferredMirror = -1;
+            PackFetcher.CustomMirror = null;
+            config.MirrorIndex = -1;
+            config.CustomMirror = null;
             config.Save();
-            AnsiConsole.MarkupLine("[green]已保存[/] " + Markup.Escape(full));
-            return full;
+            Ui.Note("已保存下载源：自动测速");
+        }
+
+        private static bool ConfigureManualMirror(AppConfig config)
+        {
+            var choices = PackFetcher.MirrorNames
+                .Select(n => n == "GitHub 直连" ? n + "（可能需要梯子）" : n)
+                .ToList();
+            choices.Add("自定义");
+            choices.Add("返回");
+            string mirror = SelectPrompt("选择镜像:", choices);
+            if (mirror == null || mirror == "返回")
+            {
+                return false;
+            }
+
+            if (mirror == "自定义")
+            {
+                return ConfigureCustomMirror(config);
+            }
+
+            int index = Array.IndexOf(PackFetcher.MirrorNames, mirror.Replace("（可能需要梯子）", string.Empty));
+            if (index < 0)
+            {
+                return false;
+            }
+
+            PackFetcher.PreferredMirror = index;
+            PackFetcher.CustomMirror = null;
+            config.MirrorIndex = index;
+            config.CustomMirror = null;
+            config.Save();
+            Ui.Note("已保存下载源：" + PackFetcher.MirrorNames[index]);
+            return true;
+        }
+
+        private static bool ConfigureCustomMirror(AppConfig config)
+        {
+            string custom = TextPromptInput("镜像地址（例如 https://gh-proxy.com/；b 取消）:", "", true);
+            if (string.IsNullOrWhiteSpace(custom))
+            {
+                return false;
+            }
+
+            PackFetcher.CustomMirror = custom.Trim();
+            PackFetcher.PreferredMirror = -2;
+            config.MirrorIndex = -2;
+            config.CustomMirror = PackFetcher.CustomMirror;
+            config.Save();
+            Ui.Note("已保存下载源：自定义 " + PackFetcher.CustomMirror);
+            return true;
+        }
+
+        private static void ConfigureProxy(AppConfig config)
+        {
+            string proxy = TextPromptInput("HTTP 代理（留空=直连，auto=跟随系统，例 http://127.0.0.1:7890；b 取消）:", "", true);
+            if (proxy == null)
+            {
+                return;
+            }
+
+            string proxyInput = proxy.Trim();
+            if (string.Equals(proxyInput, "auto", StringComparison.OrdinalIgnoreCase) ||
+                proxyInput == "跟随系统")
+            {
+                NetworkConfig.ProxyUrl = null;
+                config.ProxyUrl = null;
+                config.Save();
+                Ui.Note("已恢复跟随系统代理（auto）");
+                return;
+            }
+
+            NetworkConfig.ProxyUrl = proxyInput.Length == 0 ? string.Empty : proxyInput;
+            config.ProxyUrl = NetworkConfig.ProxyUrl;
+            config.Save();
+            Ui.Note(NetworkConfig.ProxyUrl.Length == 0
+                ? "已关闭代理（直连，不再使用系统代理）"
+                : "代理已设置并保存：" + NetworkConfig.ProxyUrl);
         }
 
         private static List<string> FindInstances(string gameDir)

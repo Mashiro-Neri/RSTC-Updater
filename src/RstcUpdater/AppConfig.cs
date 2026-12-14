@@ -15,6 +15,12 @@ namespace RstcUpdater
         /// <summary>代理：null = 跟随系统代理；空字符串 = 强制直连；其它 = 指定代理。菜单里设置后持久化。</summary>
         public string ProxyUrl;
 
+        /// <summary>下载源：-1 = 自动测速；>=0 = Mirrors 下标；-2 = 自定义镜像。</summary>
+        public int MirrorIndex = -1;
+
+        /// <summary>自定义镜像地址（MirrorIndex == -2 时生效）。</summary>
+        public string CustomMirror;
+
         public static string ConfigDir
         {
             get
@@ -59,6 +65,9 @@ namespace RstcUpdater
                 {
                     config.ProxyUrl = root["proxyUrl"].GetValue<string>();
                 }
+
+                config.MirrorIndex = GetInt(root, "mirrorIndex", -1);
+                config.CustomMirror = GetString(root, "customMirror");
             }
             catch (Exception)
             {
@@ -79,6 +88,8 @@ namespace RstcUpdater
                     ["lastInstance"] = LastInstance,
                     ["backupRetention"] = BackupRetention,
                     ["proxyUrl"] = ProxyUrl,
+                    ["mirrorIndex"] = MirrorIndex,
+                    ["customMirror"] = CustomMirror,
                     ["savedAt"] = DateTime.Now.ToString("o")
                 };
                 File.WriteAllText(ConfigPath, root.ToJsonString(), new UTF8Encoding(false));
