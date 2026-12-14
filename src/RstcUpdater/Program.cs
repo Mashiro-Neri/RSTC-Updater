@@ -48,6 +48,7 @@ namespace RstcUpdater
         private static async Task<int> Main(string[] args)
         {
             Console.OutputEncoding = Encoding.UTF8;
+            NetworkConfig.EnsureUsableProxy();
 
             if (args.Length == 0)
             {

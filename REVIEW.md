@@ -182,3 +182,32 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - **E1 真实自更新**：gh 下载 5.0.0 官方 zip（1,946,556 B）→ `--check-self` 匿名 API 被 403 限流时**显示“已是最新”**（旧缓存），设 `RSTC_GITHUB_TOKEN` 后看到 v5.0.1；`--self-update-apply` 经镜像下载、校验一致、备份 20 文件后自动替换为 5.0.1+439c96b。→ 遗留运营风险：v5.0.0 用户若遇匿名限流将看不到 5.0.1，需在公告/群内置顶下载链接。
 - **E2 真实回滚**：5.0.0 副本 + `RSTC_SELFUPDATE_FORCE_FAIL=1` → 版本保持 5.0.0、20 文件恢复、`%TEMP%\rstc-selfupdate-error.txt` 有记录、无 `.rstc-tmp` 残留。
 - **0-7 真实 v4→v5 迁移**：源为玩家旧实例 `红石镇客户端1.21.10\versions\红石镇客户端`（144 存档/43 截图/config 302 文件）；目标 6.0.1 实例。未加 `--overwrite` 时检测到 options.txt/servers.dat 同名即拒（exit 2）；确认覆盖后迁移 189 文件/388.0MiB，`MIGRATE=PASS`，备份 `rstc-backup\migrate_20261214_004002_236`，目标截图 43、存档 144 齐全。
+
+## 25. v5.0.2 / v5.0.3（2026-12-14）
+
+### 25.1 v5.0.2 —— 原版测速选源 + 安装界面打磨（673ed07）
+
+- **原版下载自动测速**（`src/RstcUpdater/MirrorSpeedTest.cs`，新增）：安装前把 BMCLAPI2 / BMCLAPI / Mojang 官方 ×（直连、系统代理/指定代理）5 个候选**并行**探测；资源探测 4 路并发 × 512 KiB，2 秒封顶；同时探测 `/maven` 库路径（`authlib-10.0.77.jar`），库不可用直接判「不可用」，避免选中「资源快、库 403」的镜像。实测测速总耗时 ~1.5s，`BMCLAPI2 直连 不可用 / BMCLAPI 直连 0.4 / 官方 直连 1.5` → 选官方直连。
+- **安装界面**：`PackApplier` 的「整合包应用」表格改为 `Ui.Card` 卡片；「写入校验」同；无覆盖/删除时不再输出空的「备份目录」行；`PCL/ 跳过` 行仅在计数 > 0 时显示（6.0.1 包内无 PCL，行自动消失）。
+- 回归：smoke 32/32、menu 12/12、language 12/12；真实全量安装 `--install C:\Temp\rstc-full2` exit 0 / 76s / 589.5 MiB / 8.6 MiB/s / `INSTALL_VERIFY=PASS`；真控制台抓帧（ConCapture）确认测速行、整合包应用卡片、写入校验卡片渲染（证据 `evidence/v1/ui-502/673ed07/`）。
+- 发布：tag `v5.0.2`，`RSTC-Updater-5.0.2.zip` 1,951,994 B，sha256 `22A3A9B5BE60CDE53D157D57FC8F0A798D5DA8485CAC7809641ADF39C7BEC9AD`，`validate-pack -Kind updater` PASS，Release latest 资产 digest 一致。
+- 调试代码 `RSTC_DEBUG_INSTALL` 已删除；README 补 `RSTC_VANILLA_SOURCE` / `RSTC_MIRROR_LOG` 说明。
+
+### 25.2 v5.0.3 —— 系统代理失效自动回退（本机实测）
+
+- **现象（R19）**：本机 WinINET 系统代理 `192.168.5.21:7890` 已失效但 `ProxyEnable=1`；更新器默认跟随系统代理，于是 `--check-self` 直接 `HttpRequestException`、GitHub API 全挂，只能显示旧缓存；而 `curl --noproxy '*'` 直连 200。用户双击 `启动.bat` 会踩到，表现是「明明发了新版却提示已是最新」。
+- **修法**（`NetworkConfig.EnsureUsableProxy`，进程启动调用一次）：仅在未显式设置 `RSTC_HTTP_PROXY` / `RSTC_NO_PROXY` 且系统确实配了代理时探测；代理可用（2xx/3xx）直接放行，代理 4xx/5xx 或连不通而直连可用 → 自动改直连并打印 `! 系统代理不可用，已自动改为直连…`；直连也不通则保持原样（就是没网，不误导）。
+- **验证**：失效代理下 `--check-self` 2 秒内回退直连并看到 `v5.0.2`；`--install C:\Temp\rstc-full3` exit 0 / 75s / `INSTALL_VERIFY=PASS`，测速行正常。
+- **打包脚本**：新增 `scripts/release/build-updater-zip.ps1`（读 csproj 版本 → 收集 exe/dll/config → 生成 `启动.bat`/`使用说明.txt` → zip + sha256），取代此前手工 staging。
+- 回归：smoke 32/32、menu 12/12、language 12/12（证据 `evidence/v1/*/673ed079ea28407bb200016c63e87c35046b2769/`）。
+- 发布：tag `v5.0.3`，`RSTC-Updater-5.0.3.zip` 1,952,752 B，sha256 `A8420141478632DAC3E785716F61A9C9AABAB729CA5E955867EEB699F048A3A9`，`validate-pack -Kind updater` PASS。
+- **部署**：`E:\其他文件\RSTC-Updater-5.0.1\` 内程序已替换为 5.0.3（保留用户的 `启动.bat`、`启动-直连加速.bat`，旧版备份在 `_bak-5.0.2`），`--check-self` 显示 5.0.3。
+
+### 25.3 关于「PCL/ 跳过」行
+
+- 来源：早期直接从玩家客户端目录整包打包时 `PCL/` 会被带进整合包，为避免把启动器配置发出去，更新器在应用阶段跳过并计数；该行一直无条件打印，即使为 0 也显示，才显得莫名其妙。现在只在 `PCL/` 真有文件时出现，6.0.1 及之后的包内没有 `PCL/`，这一行自然消失。
+
+### 25.4 待用户
+
+- PCL2 / HMCL 各启动一次 `红石镇客户端` 6.0.1 实例，确认 120 mods 与中文正常。
+- 匿名 GitHub API 403 限流时旧版可能读旧缓存；发布公告里建议直接给 `RSTC-Updater-5.0.3.zip` 下载链接（或让用户设 `RSTC_GITHUB_TOKEN`）。

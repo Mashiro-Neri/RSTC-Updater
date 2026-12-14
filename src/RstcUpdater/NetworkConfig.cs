@@ -1,6 +1,7 @@
 using System;
 using System.Net;
 using System.Net.Http;
+using System.Threading;
 
 namespace RstcUpdater
 {
@@ -25,6 +26,91 @@ namespace RstcUpdater
         /// <summary>MC 原版是否优先走 BMCLAPI 镜像（失败自动回退官方）；RSTC_NO_MIRROR=1 可关闭。</summary>
         public static bool UseMirror = Environment.GetEnvironmentVariable("RSTC_NO_MIRROR") != "1" &&
                                         Environment.GetEnvironmentVariable("RSTC_NO_MIRROR") != "true";
+
+        private static int _proxyChecked;
+
+        /// <summary>
+        /// 跟随系统代理时先探测一次：系统代理连不通而直连可用，就自动改为直连并提示。
+        /// 只在未显式设置 RSTC_HTTP_PROXY / RSTC_NO_PROXY 时生效。
+        /// </summary>
+        public static void EnsureUsableProxy()
+        {
+            if (Interlocked.Exchange(ref _proxyChecked, 1) == 1 || ProxyUrl != null || !SystemProxyConfigured())
+            {
+                return;
+            }
+
+            ProbeResult viaProxy = Probe(true).GetAwaiter().GetResult();
+            if (viaProxy.Ok)
+            {
+                return;
+            }
+
+            ProbeResult direct = Probe(false).GetAwaiter().GetResult();
+            // 直连也拿不到任何响应：大概率就是没网，别改设置、也别误导用户。
+            if (!direct.Reachable)
+            {
+                return;
+            }
+
+            // 代理连不通，或代理能用但把这个域名拦成 4xx/5xx 而直连可用 → 改直连。
+            if (!direct.Ok && viaProxy.Reachable)
+            {
+                return;
+            }
+
+            ProxyUrl = string.Empty;
+            Ui.Note("系统代理不可用，已自动改为直连；需要代理时设 RSTC_HTTP_PROXY=http://127.0.0.1:端口。");
+        }
+
+        private static bool SystemProxyConfigured()
+        {
+            try
+            {
+                IWebProxy proxy = WebRequest.GetSystemWebProxy();
+                var target = new Uri("https://api.github.com/");
+                return !proxy.IsBypassed(target) && proxy.GetProxy(target) != target;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private struct ProbeResult
+        {
+            public bool Reachable;
+            public int Status;
+
+            public bool Ok
+            {
+                get { return Reachable && Status >= 200 && Status < 400; }
+            }
+        }
+
+        private static async System.Threading.Tasks.Task<ProbeResult> Probe(bool useSystemProxy)
+        {
+            var result = new ProbeResult();
+            try
+            {
+                using (HttpClient client = CreateHttpClient(TimeSpan.FromSeconds(5),
+                           useSystemProxy ? ProxyMode.SystemProxy : ProxyMode.Direct))
+                using (var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/"))
+                {
+                    request.Headers.UserAgent.ParseAdd("RSTC-Updater");
+                    using (HttpResponseMessage response = await client.SendAsync(request).ConfigureAwait(false))
+                    {
+                        result.Reachable = true;
+                        result.Status = (int)response.StatusCode;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            return result;
+        }
 
         private static string ResolveProxyFromEnvironment()
         {
