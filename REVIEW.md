@@ -288,3 +288,23 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 ### 27.5 待用户
 
 - 双击 `启动.bat` 复测：取消安装后应直接回退出/菜单，不再多按一次键；菜单里设代理后命令行模式也生效。
+
+## 28. 5.0.6：测速静默与回滚提示（2026-12-14）
+
+### 28.1 用户反馈
+
+- 自动测速选完源后界面「卡住一会」，期间没有任何状态输出（附图显示选源后停在灰色空行）。
+- 找不到「回滚未完成更新」：菜单提示“没有未完成的更新”，用户以为回滚坏了。
+
+### 28.2 原因与修复
+
+- 测速静默：`PackFetcher.BuildCandidates` 在后台下载线程内**串行同步**探测 5 个镜像（每个 3 s、超时 10 s），且 `SuppressProgress=true` 时所有输出被静音 → 选源后 5–15 s 无任何提示。修复：`Installer` 在关闭输出前调用新增的 `PackFetcher.PrepareMirror(url)`，先打印「整合包镜像测速（5 个源并行，约 3 秒）…」；`BuildCandidates` 改为并行探测（`Task.Run` + `Task.WaitAll`）并按 URL 缓存结果，后台线程直接复用，不再二次测速。
+- 回滚提示：`RollbackAction` 只在当前游戏目录扫描 `versions/**/.rstc-journal.json`（且仅 `writing/failed`），用户取消的是临时安装目录。修复：无候选时打印已检查目录，并明确「回滚只针对中断/失败的整包更新；取消下载或已完成的更新不会留下回滚点」。
+
+### 28.3 验证与发布
+
+- 构建 `0468a1f`：0 警告 0 错误，exe `5.0.6+0468a1f…`（239,104 B）。
+- 回归：smoke 32/32、menu-smoke 12/12、language-smoke 12/12（`evidence/v1/*/0468a1fd309ef350483f7dcd8561a2709dfd4159/`）。
+- 真实安装 `C:\Temp\rstc-test506`：日志新增「整合包镜像测速（5 个源并行，约 3 秒）…」与逐源结果（GitHub 直连 0.2 MiB/s、gh-proxy/hk 0.0、llkk/edgeone 失败），随后并行下载、Fabric、整包应用全部完成，`PACK_APPLY=PASS`、`EXIT=0`；全程无长时间静默。
+- 产物：`RSTC-Updater-5.0.6.zip` 1,954,116 B，sha256 `B2E941043AF6D18A322F61BE82B97DA903144E6D7F4D9813236D9F2293B77C5B`；`PACK_VALIDATE=PASS`（checks=3）；tag `v5.0.6`；Release digest 一致。
+- 部署：稳定目录换 5.0.6（旧文件备份 `_bak-5.0.6`），`--check-self` 显示 当前 5.0.6 / 远端 v5.0.6 / 已是最新。
