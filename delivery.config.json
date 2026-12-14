@@ -1,6 +1,6 @@
 {
   "contractVersion": "1.0",
-  "lastVerified": "demo-awaiting-user",
+  "lastVerified": "verified-2026-12-14",
   "verify": [
     {
       "argv": ["dotnet", "build", "src/RstcUpdater/RstcUpdater.csproj", "-c", "Release", "-nologo"],

@@ -211,3 +211,38 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 
 - PCL2 / HMCL 各启动一次 `红石镇客户端` 6.0.1 实例，确认 120 mods 与中文正常。
 - 匿名 GitHub API 403 限流时旧版可能读旧缓存；发布公告里建议直接给 `RSTC-Updater-5.0.3.zip` 下载链接（或让用户设 `RSTC_GITHUB_TOKEN`）。
+
+## 26. v5.0.4 —— 第 16 轮审查 W 项修复与发布（2026-12-14）
+
+### 26.1 审查结论与修复范围
+
+第 16 轮独立审查（reviewer-503，只读，`8d0223a..f723aaa`，39 提交）结论 **PASS-with-WARN**，无 FAIL。本轮修掉其中会影响实际使用的 W 项（`e386848`）：
+
+| 项 | 问题 | 修法 |
+|---|---|---|
+| W1 | 原版安装计时线程只在取消/异常时置 `anyProgress`，成功路径继续打印「正在连接下载服务器…」 | 成功 `await` 后立即置位；`finally` 里 `Join(2000)` + 停 `RSTC_TEST_CANCEL_AFTER_MS` 定时器 |
+| W2 | 等待整合包下载时取消被 `catch(Exception)` 误报「后台下载失败」并 `return 5` | 新增 `catch (OperationCanceledException)` → 打印「安装已取消。」`return 130` |
+| W3 | 只判 stdout 重定向；stdin 重定向时 `Console.KeyAvailable`/Spectre `TextPrompt` 抛异常，且菜单调用在 try 外 | `interactive` 增 `!Console.IsInputRedirected`；菜单编号输入改 `ReadLineSafe()`（EOF/异常按取消）；`SelectPrompt` 增加编号降级；`Main` 包菜单调用 |
+| W4 | TUI 取消处理器不清屏、不设 `e.Cancel`、从不退订 | 处理器只恢复光标/颜色 + `e.Cancel=true` + 置 `CancelRequested`；`Menu` 轮询标志后返回 -1；`Leave` 退订并复位 |
+| W5 | 启动即探测代理（最坏 10 s），`--help/--status` 也被拖慢 | 改为 `CreateHttpClient(Configured)` 懒探测一次；代理/直连并行探测，最坏 ~5 s |
+| W7 | tag 不能解析成版本时退回字典序（`beta.10 < beta.2`） | 新增 `CompareNatural` 数字段自然排序 |
+| W8 | `VerifyInstall` 目录总量统计无 try/catch，异常绕过 `INSTALL_VERIFY=FAIL` | 统计异常 → 卡片标「无法统计」并 `INSTALL_VERIFY=FAIL` / exit 8 |
+| W9（部分） | 菜单设置的代理不持久；状态卡把「跟随系统」显示成「不使用」 | `AppConfig` 增 `proxyUrl`；菜单载入时应用、设置时保存；状态卡改三态（跟随系统 / 直连 / 指定代理） |
+
+保留并记录的已知限制：自动测速仍串行探测 5 个候选（~5 s，测速行会先打印提示）；镜像选择不持久化（每次默认自动测速，符合预期）；`DefaultForbiddenTargets` 仍是开发机路径常量（发布物中只是无效路径，不影响用户）；自更新成功仍走 `Environment.Exit(0)`（会跳过 `Tui.Leave`，但进程随即退出，无残留影响）。
+
+### 26.2 验证
+
+- 构建：`dotnet build -c Release` 0 警告 0 错误；exe 238,080 B。
+- 回归（提交 `e386848`）：smoke 32/32、menu 12/12、language 12/12（证据 `evidence/v1/smoke|menu-smoke|language-smoke/e386848…/`）。
+- 真实全量安装（5.0.4 同源二进制）：`--install-v1 C:\Temp\rstc-install504 --instance RSTC-504 --beta` exit 0；原版 90 s / 936.1 MiB / 10.3 MiB/s；整合包 60 s / 5.7 MiB/s；`PACK_APPLY=PASS`、`INSTALL_VERIFY=PASS`；日志中「原版下载完成」之后不再出现计时线程输出（W1 实测）。
+- 附加：stdin 重定向（空输入文件）无参数启动 exit 0、无 stderr；`--status` 696 ms（懒代理探测生效）。
+
+### 26.3 发布与部署
+
+- tag `v5.0.4`（`e386848`）；`RSTC-Updater-5.0.4.zip` 1,953,605 B，sha256 `6F7B5DB653E7611A5F5AC495E3F7D5A011F10C8283847D3C37F385BD2FB4E9B9`；`validate-pack -Kind updater` PASS；GitHub Release `v5.0.4`（正式版）资产 digest 与本地一致。
+- 稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\` 已换 5.0.4（保留用户 `启动.bat` / `启动-直连加速.bat`，旧 5.0.3 备份 `_bak-5.0.4`）；`--check-self` 显示当前 5.0.4 / 远端 v5.0.4 / 已是最新。
+
+### 26.4 待用户
+
+- 用 `启动.bat` 双击跑一次菜单安装/更新，确认新的 Ctrl+C、重定向与提示落地；PCL2/HMCL 启动 6.0.1 已由用户确认（`evidence/acceptance/20261214_launch-6.0.1/`）。
