@@ -314,3 +314,14 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 
 - 用户指出不应为每个小修复自动创建 Release；已按用户选择删除 `v5.0.2`–`v5.0.5` 的 Release 与 tag（`gh release delete --cleanup-tag`），Releases 仅保留 `v5.0.6`。
 - 以后更新器 Release 必须先征得用户确认再创建 tag/Release；本地打包先给用户 zip 路径，由用户决定发布。
+
+### 28.5 安装「准备中」卡顿（2026-12-14 追加）
+
+- 用户反馈：取消后重装，`原版 [ 准备中 ]` 会停留较久且速度为 0.0。
+- 定位：CmlLib 在下载原版前会先核对并排队本地文件；实测该实例为 **5219 个任务**（4000+ 个 assets 小文件），此阶段没有下载字节，旧界面只有固定文案「准备中」，因此看起来像卡死。`RSTC_PROGRESS_DEBUG=1` 事件日志显示 20 秒内文件计数从 0 涨到 1262。
+- 修复（`68b5258`）：
+  - `ProgressLine` 新增 `SetVanillaFiles(done,total)` 与等待秒数，宽窗口显示 `核对 1123/5219`，窄窗口/重定向输出 `原版 核对 N/M`；文件总数 <50 时仍显示「准备中」，避免闪 `0/1`。
+  - `Program.InstallVanillaAsync` 在 `FileProgressChanged` 中按 500 ms 节流刷新计数。
+  - `Installer` 对不完整实例提示「（会先核对本地已有文件，核对阶段不产生下载字节，可能停留几十秒）」。
+- 验证：复制用户中断目录到 `C:\Temp\rstc-prep508` 完整安装，exit 0，`INSTALL_VERIFY=PASS`、`PACK_APPLY=PASS`；日志中核对计数从 498/4594 递增到 1123/5219 后进入下载，原版增量 221.8 MiB、耗时 1 分 01 秒；smoke 32/32。证据 `evidence/acceptance/20261214_prepare-check/`。
+- 部署：稳定目录换 `5.0.6+68b5258…`（旧文件 `_bak-5.0.6b`），未新建 Release。
