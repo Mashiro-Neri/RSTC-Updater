@@ -22,6 +22,7 @@ namespace RstcUpdater
         public string Repo;
         public string Tag;
         public string Name;
+        public string HtmlUrl;
         public string RawJson;
         public DateTime? PublishedAt;
         public List<ReleaseAsset> Assets = new List<ReleaseAsset>();
@@ -325,6 +326,11 @@ namespace RstcUpdater
                 if (root.TryGetProperty("name", out var name))
                 {
                     info.Name = name.GetString();
+                }
+
+                if (root.TryGetProperty("html_url", out var html))
+                {
+                    info.HtmlUrl = html.GetString();
                 }
 
                 if (root.TryGetProperty("published_at", out var published) &&

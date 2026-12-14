@@ -20,6 +20,7 @@ namespace RstcUpdater
         public long AssetSize;
         public string AssetSha256;
         public string AssetUrl;
+        public string ReleaseUrl;
         public bool UpdateAvailable;
         public string Message;
     }
@@ -85,6 +86,7 @@ namespace RstcUpdater
 
             check.LatestTag = release.Tag;
             check.LatestVersion = ParseTag(release.Tag);
+            check.ReleaseUrl = release.HtmlUrl;
 
             foreach (var asset in release.Assets)
             {
@@ -144,7 +146,7 @@ namespace RstcUpdater
                 Url = check.AssetUrl,
                 Tag = check.LatestTag
             };
-            string zipPath = await PackFetcher.DownloadAssetAsync(tempBase, asset).ConfigureAwait(false);
+            string zipPath = await PackFetcher.DownloadAssetAsync(tempBase, asset, "下载更新包").ConfigureAwait(false);
 
             string extractDir = Path.Combine(tempBase, "new");
             Directory.CreateDirectory(extractDir);

@@ -131,6 +131,11 @@ namespace RstcUpdater
             return operations.Count(op => File.Exists(op.Dst));
         }
 
+        public static int CountOperations(string gameDir, string fromInstance, string toInstance, IEnumerable<Category> categories)
+        {
+            return BuildOperations(gameDir, fromInstance, toInstance, categories).Count;
+        }
+
         public static long EstimateSize(string instanceDir, IEnumerable<Category> categories)
         {
             long total = 0;
@@ -166,7 +171,7 @@ namespace RstcUpdater
         /// 按类别复制。overwrite=false 且目标存在同名文件时拒绝（返回 false）。
         /// overwrite=true 时先备份目标文件到 rstc-backup/migrate_*，再覆盖。
         /// </summary>
-        public static bool Run(string gameDir, string fromInstance, string toInstance, IEnumerable<Category> categories, bool overwrite, out string summary)
+        public static bool Run(string gameDir, string fromInstance, string toInstance, IEnumerable<Category> categories, bool overwrite, out string summary, Action<int, int, string> progress = null)
         {
             string source = Path.Combine(gameDir, "versions", fromInstance);
             string target = Path.Combine(gameDir, "versions", toInstance);
@@ -191,6 +196,8 @@ namespace RstcUpdater
             }
 
             List<(string Src, string Dst)> operations = BuildOperations(gameDir, fromInstance, toInstance, categories);
+            int total = operations.Count;
+            int copied = 0;
             var conflicts = operations.Where(op => File.Exists(op.Dst)).ToList();
             if (conflicts.Count > 0 && !overwrite)
             {
@@ -249,6 +256,8 @@ namespace RstcUpdater
 
                                     categoryFiles++;
                                     bytes += new FileInfo(file).Length;
+                                    copied++;
+                                    progress?.Invoke(copied, total, Path.GetFileName(dst));
                                 }
                             }
                             else if (File.Exists(src))
@@ -270,6 +279,8 @@ namespace RstcUpdater
 
                                 categoryFiles++;
                                 bytes += new FileInfo(src).Length;
+                                copied++;
+                                progress?.Invoke(copied, total, Path.GetFileName(dst));
                             }
                         }
                     }
@@ -277,6 +288,8 @@ namespace RstcUpdater
                     files += categoryFiles;
                     lines.Add(category.Name + ": " + categoryFiles + " 个文件");
                 }
+
+                progress?.Invoke(copied, total, "完成");
             }
             catch (Exception ex)
             {

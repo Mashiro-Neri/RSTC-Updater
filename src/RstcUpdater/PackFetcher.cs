@@ -82,6 +82,7 @@ namespace RstcUpdater
         public static long LastBytes;
         public static long LastTotal;
         public static double LastSpeed;
+        private static string _downloadLabel = "下载整合包";
         public static string LastSummary;
 
         internal sealed class FetchOptions
@@ -214,7 +215,7 @@ namespace RstcUpdater
         }
 
         /// <summary>下载资产到 &lt;gameDir&gt;/.rstc-tmp/，多镜像回退 + sha256 强校验；返回本地 zip 路径。</summary>
-        public static async Task<string> DownloadAssetAsync(string gameDir, PackAssetRef asset)
+        public static async Task<string> DownloadAssetAsync(string gameDir, PackAssetRef asset, string phaseLabel = "下载整合包")
         {
             if (asset == null || string.IsNullOrEmpty(asset.Url))
             {
@@ -228,13 +229,14 @@ namespace RstcUpdater
 
             if (!SuppressProgress)
             {
-                Ui.Phase("下载整合包");
+                Ui.Phase(phaseLabel);
                 AnsiConsole.MarkupLine("[grey]  " + Markup.Escape(asset.Name) + "（" +
                                        (asset.Size / 1048576.0).ToString("F1") + " MiB，tag " +
                                        Markup.Escape(asset.Tag ?? "?") + "）[/]");
             }
 
             string tmpDir = Path.Combine(gameDir, ".rstc-tmp");
+            _downloadLabel = phaseLabel;
             Directory.CreateDirectory(tmpDir);
             string zipPath = Path.Combine(tmpDir, asset.Name);
 
@@ -606,7 +608,7 @@ namespace RstcUpdater
 
             if (!SuppressProgress)
             {
-                ProgressLine.Draw("下载整合包", done, total, speed, source);
+                ProgressLine.Draw(_downloadLabel, done, total, speed, source);
             }
         }
         private static int SafeWidth()

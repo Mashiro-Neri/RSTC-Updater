@@ -81,6 +81,41 @@ namespace RstcUpdater
             Console.Out.Flush();
         }
 
+        /// <summary>按“文件数”计数的进度行（迁移等无法预知字节数的场景）。</summary>
+        public static void DrawCount(string label, int done, int total, string extra = null)
+        {
+            int percent = total > 0 ? (int)Math.Min(100, (long)done * 100L / total) : 0;
+            const int barWidth = 24;
+            int filled = Math.Max(0, Math.Min(barWidth, percent * barWidth / 100));
+            string head = "\r  " + label + " [";
+            string tail = string.Format("] {0,3}%  {1}/{2}", percent, done, total);
+            string suffix = string.IsNullOrEmpty(extra) ? "" : "  " + extra;
+
+            Console.ForegroundColor = ConsoleColor.Gray;
+            Console.Write(head);
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.Write(new string('█', filled));
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write(new string('░', barWidth - filled));
+            Console.ForegroundColor = ConsoleColor.Gray;
+            Console.Write(tail);
+            if (suffix.Length > 0)
+            {
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                Console.Write(suffix);
+            }
+
+            Console.ResetColor();
+            int length = VisibleLength(head) + barWidth + VisibleLength(tail) + VisibleLength(suffix);
+            if (_lastLength > length)
+            {
+                Console.Write(new string(' ', _lastLength - length));
+            }
+
+            _lastLength = length;
+            Console.Out.Flush();
+        }
+
         /// <summary>打印卡片等多行输出前暂停刷新，避免进度条盖住卡片首行。</summary>
         public static void Suspend()
         {

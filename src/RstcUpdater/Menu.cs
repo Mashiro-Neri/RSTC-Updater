@@ -865,6 +865,20 @@ namespace RstcUpdater
             }
         }
 
+        /// <summary>快速安装用：在 versions 下取一个不冲突的默认实例名。</summary>
+        private static string NextInstanceName(string gameDir, string baseName)
+        {
+            string candidate = baseName;
+            int suffix = 1;
+            while (Directory.Exists(Path.Combine(gameDir, "versions", candidate)))
+            {
+                suffix++;
+                candidate = baseName + "-" + suffix;
+            }
+
+            return candidate;
+        }
+
         private static async Task<string> InstallActionAsync(string gameDir)
         {
             var config = AppConfig.Load();
@@ -873,15 +887,58 @@ namespace RstcUpdater
                 return await InstallScriptedAsync(gameDir, config).ConfigureAwait(false);
             }
 
-            Ui.Step(1, 5, "选择游戏目录");
-            Ui.Note("安装程序会下载原版 Minecraft 26.3（约 590 MiB）和整合包（约 580 MiB），无需预装 Minecraft。");
+            Ui.Phase("安装到新目录");
+            string installMode = SelectPrompt("选择安装方式:", new[]
+            {
+                "快速安装（推荐）· 默认实例名 · 稳定版 · 自动测速",
+                "自定义安装 · 自己选实例名 / 来源 / 下载方式",
+                "返回菜单"
+            });
+            if (installMode == null || installMode == "返回菜单")
+            {
+                return gameDir;
+            }
+
+            if (installMode.StartsWith("快速", StringComparison.Ordinal))
+            {
+                Ui.Step(1, 2, "游戏目录");
+                Ui.Note("会下载原版 Minecraft 26.3（约 590 MiB）和整合包（约 580 MiB），无需预装 Minecraft。");
+                string quickDir = ChooseInstallDir(gameDir);
+                if (quickDir == null)
+                {
+                    return gameDir;
+                }
+
+                string quickName = NextInstanceName(quickDir, "红石镇客户端");
+                PackFetcher.PreferredMirror = -1;
+                PackFetcher.CustomMirror = null;
+                Environment.SetEnvironmentVariable("RSTC_RELEASE_CHANNEL", "");
+                Ui.Step(2, 2, "确认安装");
+                Ui.Card("快速安装", new[]
+                {
+                    ("游戏目录", Markup.Escape(quickDir)),
+                    ("实例", Markup.Escape(quickName)),
+                    ("整合包", "在线下载稳定版"),
+                    ("下载源", "自动测速，选最快的"),
+                    ("说明", "要改实例名或来源，请用「自定义安装」")
+                });
+                if (!ConfirmPrompt("开始安装？", true))
+                {
+                    return gameDir;
+                }
+
+                return await RunInstallAsync(quickDir, quickName, null, false, config).ConfigureAwait(false);
+            }
+
+            Ui.Step(1, 4, "游戏目录");
+            Ui.Note("会下载原版 Minecraft 26.3（约 590 MiB）和整合包（约 580 MiB），无需预装 Minecraft。");
             string dir = ChooseInstallDir(gameDir);
             if (dir == null)
             {
                 return gameDir;
             }
 
-            Ui.Step(2, 5, "实例名");
+            Ui.Step(2, 4, "实例名");
             string name;
             while (true)
             {
@@ -907,7 +964,7 @@ namespace RstcUpdater
                 break;
             }
 
-            Ui.Step(3, 5, "整合包来源");
+            Ui.Step(3, 4, "整合包来源");
             string localZip = null;
             string source = SelectPrompt("请选择整合包来源:", new[]
             {
@@ -940,26 +997,29 @@ namespace RstcUpdater
                     return gameDir;
                 }
 
-                string zip = zipMode.StartsWith("浏览")
-                    ? NativePicker.PickZipFile("")
-                    : TextPromptInput("本地 zip 完整路径（可拖入文件，b 返回）:", "", true);
-                if (zip == null)
+                while (true)
                 {
-                    return gameDir;
-                }
+                    string zip = zipMode.StartsWith("浏览")
+                        ? NativePicker.PickZipFile("")
+                        : TextPromptInput("本地 zip 完整路径（可拖入文件，b 返回）:", "", true);
+                    if (zip == null)
+                    {
+                        return gameDir;
+                    }
 
-                zip = zip.Trim().Trim('"');
-                if (zip.Length == 0 || !File.Exists(zip))
-                {
+                    zip = zip.Trim().Trim('"');
+                    if (zip.Length > 0 && File.Exists(zip))
+                    {
+                        localZip = zip;
+                        break;
+                    }
+
                     Ui.Note("文件不存在：" + zip, true);
-                    return gameDir;
                 }
-
-                localZip = zip;
             }
             else
             {
-                Ui.Step(4, 5, "下载方式");
+                Ui.Section("下载方式（远程来源）");
                 while (true)
                 {
                     string mode = SelectPrompt("请选择下载方式:", new[]
@@ -1058,7 +1118,7 @@ namespace RstcUpdater
                 }
             }
 
-            Ui.Step(5, 5, "安装确认");
+            Ui.Step(4, 4, "确认安装");
             string sourceText = localZip != null
                 ? "本地 zip：" + Path.GetFileName(localZip)
                 : betaChannel ? "在线下载 Beta 版（内测）" : "在线下载稳定版";
@@ -1422,13 +1482,32 @@ namespace RstcUpdater
                 return;
             }
 
-            Ui.Step(1, 3, "选择迁移目标");
-            string target = ResolveInstance(gameDir, config, "选择迁移目标实例:");
+            Ui.Step(1, 2, "选择实例");
+            var instances = FindInstances(gameDir);
+            string target = null;
+            if (!string.IsNullOrEmpty(config.LastInstance) && instances.Contains(config.LastInstance))
+            {
+                target = config.LastInstance;
+            }
+
+            if (target == null && instances.Count == 1)
+            {
+                target = instances[0];
+            }
+
+            if (target == null)
+            {
+                target = ResolveInstance(gameDir, config, "选择迁移目标实例:");
+            }
+
             if (string.IsNullOrEmpty(target))
             {
                 AnsiConsole.MarkupLine("[yellow]未找到目标实例，请先安装[/]");
                 return;
             }
+
+            config.LastInstance = target;
+            config.Save();
 
             var sources = Migration.FindSources(gameDir, target);
             if (sources.Count == 0)
@@ -1438,24 +1517,44 @@ namespace RstcUpdater
                 return;
             }
 
-            Ui.Step(2, 3, "选择旧实例");
-            string from = SelectPrompt("选择要迁移的旧实例:", sources);
+            string from = sources.Count == 1 ? sources[0] : SelectPrompt("选择要迁移的旧实例:", sources);
             if (from == null)
             {
                 return;
             }
-            Ui.Step(3, 3, "选择类别并确认");
-            var categoryNames = Migration.Categories.Select(c => c.Name).ToList();
-            var chosenNames = MultiPrompt("选择要迁移的类别（类别内全选）:", categoryNames);
-            var chosen = Migration.Categories.Where(c => chosenNames.Contains(c.Name)).ToList();
-            if (chosen.Count == 0)
+
+            Ui.Step(2, 2, "迁移内容与确认");
+            string scope = SelectPrompt("迁移内容:", new[]
+            {
+                "全部迁移（推荐）· 存档 / 配置 / 资源 / 光影",
+                "自定义选择类别",
+                "返回菜单"
+            });
+            if (scope == null || scope == "返回菜单")
             {
                 return;
+            }
+
+            List<Migration.Category> chosen;
+            if (scope.StartsWith("全部", StringComparison.Ordinal))
+            {
+                chosen = Migration.Categories.ToList();
+            }
+            else
+            {
+                var categoryNames = Migration.Categories.Select(c => c.Name).ToList();
+                var chosenNames = MultiPrompt("选择要迁移的类别（类别内全选）:", categoryNames);
+                chosen = Migration.Categories.Where(c => chosenNames.Contains(c.Name)).ToList();
+                if (chosen.Count == 0)
+                {
+                    return;
+                }
             }
 
             string sourceDir = Path.Combine(gameDir, "versions", from);
             long estimate = Migration.EstimateSize(sourceDir, chosen);
             int conflicts = Migration.CountConflicts(gameDir, from, target, chosen);
+            int fileCount = Migration.CountOperations(gameDir, from, target, chosen);
             if (conflicts > 0)
             {
                 AnsiConsole.MarkupLine("[yellow]目标实例已有 " + conflicts +
@@ -1467,6 +1566,7 @@ namespace RstcUpdater
                 ("源实例", Markup.Escape(from)),
                 ("目标实例", Markup.Escape(target)),
                 ("类别", Markup.Escape(string.Join("、", chosen.Select(c => c.Name)))),
+                ("文件数", fileCount + " 个"),
                 ("预计大小", (estimate / 1048576.0).ToString("F1") + " MiB"),
                 ("冲突文件", conflicts > 0 ? "[yellow]" + conflicts + " 个（覆盖前自动备份）[/]" : "无")
             });
@@ -1477,30 +1577,58 @@ namespace RstcUpdater
 
             try
             {
-                if (Migration.Run(gameDir, from, target, chosen, conflicts > 0, out string summary))
+                DateTime started = DateTime.Now;
+                bool ok = Migration.Run(gameDir, from, target, chosen, conflicts > 0, out string summary,
+                    (done, total, current) => ProgressLine.DrawCount("迁移文件", done, total, current));
+                ProgressLine.Clear();
+                if (ok)
                 {
-                    AnsiConsole.MarkupLine("[green]迁移完成[/]");
+                    Ui.Card("迁移完成", new[]
+                    {
+                        ("源实例", Markup.Escape(from)),
+                        ("目标实例", Markup.Escape(target)),
+                        ("类别", Markup.Escape(string.Join("、", chosen.Select(c => c.Name)))),
+                        ("文件数", fileCount + " 个"),
+                        ("大小", (estimate / 1048576.0).ToString("F1") + " MiB"),
+                        ("耗时", (DateTime.Now - started).ToString("mm\\:ss")),
+                        ("备份", conflicts > 0
+                            ? "rstc-backup/migrate_*（覆盖前文件）"
+                            : "无（目标无同名文件）")
+                    });
+                    Ui.Note("源实例未改动；需要回退时可从备份目录手动恢复。");
                     AnsiConsole.WriteLine(summary);
                 }
                 else
                 {
-                    AnsiConsole.MarkupLine("[red]" + Markup.Escape(summary) + "[/]");
+                    Ui.Card("迁移未完成", new[]
+                    {
+                        ("原因", Markup.Escape(summary)),
+                        ("处理", "目标实例已按备份回滚，源实例未改动")
+                    });
                 }
             }
             catch (Exception ex)
             {
-                AnsiConsole.MarkupLine("[red]迁移失败: " + Markup.Escape(ex.GetType().Name + ": " + ex.Message) + "[/]");
+                Ui.Card("迁移失败", new[]
+                {
+                    ("异常", Markup.Escape(ex.GetType().Name)),
+                    ("信息", Markup.Escape(ex.Message))
+                });
             }
         }
 
         private static async Task SelfUpdateActionAsync()
         {
             SelfUpdateCheck check = await SelfUpdater.CheckAsync().ConfigureAwait(false);
+            string sizeText = check.AssetSize > 0
+                ? (check.AssetSize / 1048576.0).ToString("F1") + " MiB"
+                : "未知";
             Ui.Card("更新器自更新", new[]
             {
                 ("当前版本", check.Current.ToString()),
-                ("远端版本", Markup.Escape(check.LatestTag ?? "未知")),
-                ("更新资产", Markup.Escape(check.AssetName ?? "无")),
+                ("最新版本", Markup.Escape(check.LatestTag ?? "未知")),
+                ("安装包", Markup.Escape(check.AssetName ?? "无") + "（" + sizeText + "）"),
+                ("更新说明", Markup.Escape(check.ReleaseUrl ?? "无")),
                 ("结论", Markup.Escape(check.Message ?? ""))
             });
 
@@ -1509,7 +1637,8 @@ namespace RstcUpdater
                 return;
             }
 
-            if (!ConfirmPrompt("下载新版本并在退出后自动替换？", true))
+            Ui.Note("下载后会先校验 sha256；替换在程序退出后进行，通常 5~10 秒。");
+            if (!ConfirmPrompt("下载并更新到 " + (check.LatestTag ?? "新版本") + "？", true))
             {
                 return;
             }
@@ -1517,9 +1646,22 @@ namespace RstcUpdater
             int code = await SelfUpdater.ApplyAsync(check).ConfigureAwait(false);
             if (code == 0)
             {
-                AnsiConsole.MarkupLine("[green]程序即将退出以完成替换…[/]");
+                Ui.Card("更新已准备", new[]
+                {
+                    ("新版本", Markup.Escape(check.LatestTag ?? "未知")),
+                    ("安装包", "已下载并通过 sha256 校验"),
+                    ("下一步", "程序即将退出并自动替换，通常 5~10 秒"),
+                    ("重新打开", "替换完成后重新运行更新器即可")
+                });
                 Environment.Exit(0);
             }
+
+            Ui.Card("自更新未完成", new[]
+            {
+                ("退出码", code.ToString()),
+                ("处理", "旧版本保持可用，可稍后重试"),
+                ("排查", "见上方错误信息，或到 GitHub Releases 手动下载")
+            });
         }
 
         private static void RollbackAction(string gameDir)
