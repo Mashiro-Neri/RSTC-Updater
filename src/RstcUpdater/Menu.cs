@@ -61,10 +61,17 @@ namespace RstcUpdater
 
             Console.OutputEncoding = Encoding.UTF8;
             var config = AppConfig.Load();
+            if (config.ProxyUrl != null)
+            {
+                // 菜单里设置过的代理优先于环境变量默认值（null = 跟随系统代理）。
+                NetworkConfig.ProxyUrl = config.ProxyUrl;
+            }
+
             string gameDir = ResolveGameDir(config);
             HandleUnfinishedJournals(gameDir);
 
-            bool interactive = !ScriptMode && !Console.IsOutputRedirected;
+            // 输入被重定向（< nul、管道）时 Console.KeyAvailable 会抛异常，退回顺序模式。
+            bool interactive = !ScriptMode && !Console.IsOutputRedirected && !Console.IsInputRedirected;
             bool tui = interactive && Tui.Enter();
             var menuChoices = new[]
             {
@@ -128,7 +135,16 @@ namespace RstcUpdater
                         {
                             while (true)
                             {
-                                string input = AnsiConsole.Prompt(new TextPrompt<string>("[red]输入编号[/]"));
+                                // 不用 Spectre TextPrompt：stdin 被重定向/无控制台时它会抛 InvalidOperationException。
+                                Console.ForegroundColor = ConsoleColor.Red;
+                                Console.Write("输入编号: ");
+                                Console.ResetColor();
+                                string input = ReadLineSafe();
+                                if (input == null)
+                                {
+                                    return 0;
+                                }
+
                                 int number;
                                 if (int.TryParse(input.Trim(), out number) && number >= 1 && number <= menuChoices.Length)
                                 {
@@ -300,6 +316,23 @@ namespace RstcUpdater
             RenderStatus(resolved, config);
             CheckKeyFiles(resolved);
             return 0;
+        }
+
+        /// <summary>读一行；stdin 被重定向/关闭时返回 null（调用方按取消处理），不抛异常。</summary>
+        private static string ReadLineSafe()
+        {
+            try
+            {
+                return Console.ReadLine();
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+            catch (System.IO.IOException)
+            {
+                return null;
+            }
         }
 
         private static string ResolveGameDir(AppConfig config)
@@ -549,6 +582,29 @@ namespace RstcUpdater
         {
             if (!ScriptMode)
             {
+                if (Console.IsInputRedirected)
+                {
+                    // 无交互终端（管道/重定向）：退化成“输入编号”，读不到行就按返回处理。
+                    Ui.Card(title, choices.Select((c, i) => ((i + 1).ToString(), c)).ToList());
+                    while (true)
+                    {
+                        Console.Write("  输入编号（直接回车返回）: ");
+                        string line = ReadLineSafe();
+                        if (line == null || line.Trim().Length == 0)
+                        {
+                            return null;
+                        }
+
+                        int number;
+                        if (int.TryParse(line.Trim(), out number) && number >= 1 && number <= choices.Count)
+                        {
+                            return choices[number - 1];
+                        }
+
+                        Console.WriteLine("  请输入 1-" + choices.Count + " 的编号");
+                    }
+                }
+
                 if (choices.Count == 0)
                 {
                     return null;
@@ -976,9 +1032,11 @@ namespace RstcUpdater
                     }
 
                     NetworkConfig.ProxyUrl = string.IsNullOrWhiteSpace(proxy) ? string.Empty : proxy.Trim();
+                    config.ProxyUrl = NetworkConfig.ProxyUrl;
+                    config.Save();
                     Ui.Note(NetworkConfig.ProxyUrl.Length == 0
                         ? "已关闭代理（直连，不再使用系统代理）"
-                        : "代理已设置：" + NetworkConfig.ProxyUrl);
+                        : "代理已设置并保存：" + NetworkConfig.ProxyUrl);
                 }
             }
 
@@ -1058,7 +1116,11 @@ namespace RstcUpdater
                 ("实例名", Markup.Escape(name)),
                 ("整合包来源", Markup.Escape(sourceText)),
                 ("安装内容", "原版 26.3 + 整合包；无需预装 Minecraft"),
-                ("代理", string.IsNullOrEmpty(NetworkConfig.ProxyUrl) ? "不使用" : Markup.Escape(NetworkConfig.ProxyUrl)),
+                ("代理", NetworkConfig.ProxyUrl == null
+                    ? "跟随系统代理"
+                    : NetworkConfig.ProxyUrl.Length == 0
+                        ? "直连（不使用代理）"
+                        : Markup.Escape(NetworkConfig.ProxyUrl)),
                 ("Java", javaOk
                     ? "[green]Java " + RequiredJava + " 已就绪[/]"
                     : "[yellow]未检测到 Java " + RequiredJava + "（安装可继续，启动前需自行安装）[/]")

@@ -70,7 +70,70 @@ namespace RstcUpdater
                 }
             }
 
-            return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+            // 无法解析成版本号（如 v6.0.1-TEST、v6.0.0-beta.10）时按“数字段自然排序”，避免 beta.10 < beta.2。
+            return CompareNatural(a, b);
+        }
+
+        private static int CompareNatural(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a))
+            {
+                return string.IsNullOrEmpty(b) ? 0 : -1;
+            }
+
+            if (string.IsNullOrEmpty(b))
+            {
+                return 1;
+            }
+
+            int i = 0;
+            int j = 0;
+            while (i < a.Length && j < b.Length)
+            {
+                bool aDigit = char.IsDigit(a[i]);
+                bool bDigit = char.IsDigit(b[j]);
+                if (aDigit && bDigit)
+                {
+                    int si = i;
+                    int sj = j;
+                    while (i < a.Length && char.IsDigit(a[i]))
+                    {
+                        i++;
+                    }
+
+                    while (j < b.Length && char.IsDigit(b[j]))
+                    {
+                        j++;
+                    }
+
+                    string na = a.Substring(si, i - si).TrimStart('0');
+                    string nb = b.Substring(sj, j - sj).TrimStart('0');
+                    if (na.Length != nb.Length)
+                    {
+                        return na.Length - nb.Length;
+                    }
+
+                    int byNumber = string.CompareOrdinal(na, nb);
+                    if (byNumber != 0)
+                    {
+                        return byNumber;
+                    }
+
+                    continue;
+                }
+
+                char ca = char.ToLowerInvariant(a[i]);
+                char cb = char.ToLowerInvariant(b[j]);
+                if (ca != cb)
+                {
+                    return ca.CompareTo(cb);
+                }
+
+                i++;
+                j++;
+            }
+
+            return (a.Length - i) - (b.Length - j);
         }
 
         private static Version TryParseTag(string tag)

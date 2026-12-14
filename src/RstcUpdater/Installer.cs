@@ -191,6 +191,13 @@ namespace RstcUpdater
                     await AwaitPackDownloadAsync(packTask).ConfigureAwait(false);
                     zipPath = await packTask.ConfigureAwait(false);
                 }
+                catch (OperationCanceledException)
+                {
+                    PackFetcher.SuppressProgress = false;
+                    ProgressLine.AbortParallel();
+                    Console.Error.WriteLine("安装已取消。");
+                    return ExitCancelledCode;
+                }
                 catch (Exception ex)
                 {
                     PackFetcher.SuppressProgress = false;

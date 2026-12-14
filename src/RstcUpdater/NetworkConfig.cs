@@ -40,13 +40,17 @@ namespace RstcUpdater
                 return;
             }
 
-            ProbeResult viaProxy = Probe(true).GetAwaiter().GetResult();
+            // 两个探测并行，最坏等待从 10s 降到 ~5s。
+            var viaProxyTask = Probe(true);
+            var directTask = Probe(false);
+            System.Threading.Tasks.Task.WaitAll(viaProxyTask, directTask);
+            ProbeResult viaProxy = viaProxyTask.Result;
             if (viaProxy.Ok)
             {
                 return;
             }
 
-            ProbeResult direct = Probe(false).GetAwaiter().GetResult();
+            ProbeResult direct = directTask.Result;
             // 直连也拿不到任何响应：大概率就是没网，别改设置、也别误导用户。
             if (!direct.Reachable)
             {
@@ -138,6 +142,12 @@ namespace RstcUpdater
         /// <summary>按指定代理策略创建客户端；Configured 使用菜单/环境变量设置，Direct 强制直连，SystemProxy 跟随 Windows 系统代理。</summary>
         public static HttpClient CreateHttpClient(TimeSpan timeout, ProxyMode mode)
         {
+            if (mode == ProxyMode.Configured)
+            {
+                // 懒探测：只有真的要用网络时才花时间判断系统代理是否可用（--help/--status 不再被拖慢）。
+                EnsureUsableProxy();
+            }
+
             HttpClientHandler handler = CreateHandler(mode);
             HttpMessageHandler top = handler;
             if (UseMirror)

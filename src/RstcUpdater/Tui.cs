@@ -25,6 +25,10 @@ namespace RstcUpdater
         private static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
 
         private static uint _oldMode;
+        private static ConsoleCancelEventHandler _cancelHandler;
+
+        /// <summary>菜单层收到 Ctrl+C 时置位，由菜单循环优雅退出（不再直接清屏）。</summary>
+        internal static volatile bool CancelRequested;
 
         public static bool Enter()
         {
@@ -41,11 +45,21 @@ namespace RstcUpdater
 
             try
             {
-                Console.CancelKeyPress += (sender, e) =>
+                // 只负责恢复光标/颜色并请求退出；清屏会抹掉安装取消提示，交给退出路径处理。
+                _cancelHandler = (sender, e) =>
                 {
-                    Console.ResetColor();
-                    Console.Write("\x1b[?25h\x1b[0m\x1b[2J\x1b[H");
+                    try
+                    {
+                        e.Cancel = true;
+                        CancelRequested = true;
+                        Console.ResetColor();
+                        Console.Write("\x1b[?25h\x1b[0m");
+                    }
+                    catch (Exception)
+                    {
+                    }
                 };
+                Console.CancelKeyPress += _cancelHandler;
             }
             catch (Exception)
             {
@@ -57,6 +71,20 @@ namespace RstcUpdater
 
         public static void Leave()
         {
+            if (_cancelHandler != null)
+            {
+                try
+                {
+                    Console.CancelKeyPress -= _cancelHandler;
+                }
+                catch (Exception)
+                {
+                }
+
+                _cancelHandler = null;
+            }
+
+            CancelRequested = false;
             Console.ResetColor();
             Console.Write("\x1b[?25h\x1b[0m\x1b[2J\x1b[H");
             IntPtr handle = GetStdHandle(StdOutputHandle);
@@ -73,11 +101,20 @@ namespace RstcUpdater
             int selected = 0;
             int lastWidth = -1;
             int lastHeight = -1;
+            CancelRequested = false;
 
             Draw(selected, items, descriptions, status, version, channel, ref lastWidth, ref lastHeight, true);
 
             while (true)
             {
+                if (CancelRequested)
+                {
+                    CancelRequested = false;
+                    Console.ResetColor();
+                    Console.Write("\x1b[?25h\x1b[2J\x1b[H");
+                    return -1;
+                }
+
                 if (Console.WindowWidth != lastWidth || Console.WindowHeight != lastHeight)
                 {
                     Draw(selected, items, descriptions, status, version, channel, ref lastWidth, ref lastHeight, true);

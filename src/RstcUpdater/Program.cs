@@ -48,11 +48,18 @@ namespace RstcUpdater
         private static async Task<int> Main(string[] args)
         {
             Console.OutputEncoding = Encoding.UTF8;
-            NetworkConfig.EnsureUsableProxy();
 
             if (args.Length == 0)
             {
-                return await Menu.RunAsync();
+                try
+                {
+                    return await Menu.RunAsync();
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("菜单异常退出: " + ex.GetType().Name + ": " + ex.Message);
+                    return ExitInstallFailed;
+                }
             }
 
             try
@@ -308,11 +315,14 @@ namespace RstcUpdater
             using (var http = NetworkConfig.CreateHttpClient(TimeSpan.FromSeconds(100), source.Proxy))
             using (var cts = new CancellationTokenSource())
             {
+                int anyProgress = 0;
+                Thread waitReporter = null;
+                System.Threading.Timer testTimer = null;
                 int testCancelMs;
                 if (int.TryParse(Environment.GetEnvironmentVariable("RSTC_TEST_CANCEL_AFTER_MS"), out testCancelMs) &&
                     testCancelMs > 0)
                 {
-                    new System.Threading.Timer(_ =>
+                    testTimer = new System.Threading.Timer(_ =>
                     {
                         try
                         {
@@ -349,8 +359,7 @@ namespace RstcUpdater
                     Console.Error.WriteLine("初始化 CmlLib 失败: " + ex);
                     return ExitDependencyBroken;
                 }
-                int anyProgress = 0;
-                var waitReporter = new Thread(() =>
+                waitReporter = new Thread(() =>
                 {
                     var wait = Stopwatch.StartNew();
                     while (System.Threading.Volatile.Read(ref anyProgress) == 0 &&
@@ -402,6 +411,8 @@ namespace RstcUpdater
                 try
                 {
                     await launcher.InstallAsync(TargetVersion, cts.Token).ConfigureAwait(false);
+                    // 成功路径也要停掉“正在连接…”提示线程，避免与后续输出交错。
+                    System.Threading.Volatile.Write(ref anyProgress, 1);
                 }
                 catch (OperationCanceledException)
                 {
@@ -424,6 +435,23 @@ namespace RstcUpdater
                 }
                 finally
                 {
+                    System.Threading.Volatile.Write(ref anyProgress, 1);
+                    if (waitReporter != null)
+                    {
+                        try
+                        {
+                            waitReporter.Join(2000);
+                        }
+                        catch (ThreadStateException)
+                        {
+                        }
+                    }
+
+                    if (testTimer != null)
+                    {
+                        testTimer.Dispose();
+                    }
+
                     Console.CancelKeyPress -= cancelHandler;
                 }
             }
@@ -567,8 +595,22 @@ namespace RstcUpdater
             rows.Add(("libraries", (libOk ? "[green]OK[/]" : "[red]不足[/]") + "  " + libCount + " 个 jar"));
             allOk &= libOk;
 
-            long totalBytes = Directory.EnumerateFiles(gameDir, "*", SearchOption.AllDirectories)
-                .Sum(f => new FileInfo(f).Length);
+            long totalBytes;
+            try
+            {
+                totalBytes = Directory.EnumerateFiles(gameDir, "*", SearchOption.AllDirectories)
+                    .Sum(f => new FileInfo(f).Length);
+            }
+            catch (Exception ex)
+            {
+                // 路径不可访问 / 文件在统计期间被删除：按校验失败处理，不要抛未处理异常。
+                Console.Error.WriteLine("统计目录总量失败: " + ex.GetType().Name + ": " + ex.Message);
+                rows.Add(("目录总量", "[red]无法统计[/]"));
+                Ui.Card("安装校验", rows);
+                Console.Error.WriteLine("INSTALL_VERIFY=FAIL");
+                return ExitInstallVerifyFailed;
+            }
+
             rows.Add(("目录总量", "[grey]" + (totalBytes / 1048576.0).ToString("F1") + " MiB[/]"));
 
             Ui.Card("安装校验", rows);

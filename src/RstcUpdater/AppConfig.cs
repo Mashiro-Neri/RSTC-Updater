@@ -12,6 +12,9 @@ namespace RstcUpdater
         public string LastInstance;
         public int BackupRetention = 3;
 
+        /// <summary>代理：null = 跟随系统代理；空字符串 = 强制直连；其它 = 指定代理。菜单里设置后持久化。</summary>
+        public string ProxyUrl;
+
         public static string ConfigDir
         {
             get
@@ -52,6 +55,10 @@ namespace RstcUpdater
                 config.LastGameDir = GetString(root, "lastGameDir");
                 config.LastInstance = GetString(root, "lastInstance");
                 config.BackupRetention = GetInt(root, "backupRetention", 3);
+                if (root["proxyUrl"] != null)
+                {
+                    config.ProxyUrl = root["proxyUrl"].GetValue<string>();
+                }
             }
             catch (Exception)
             {
@@ -71,6 +78,7 @@ namespace RstcUpdater
                     ["lastGameDir"] = LastGameDir,
                     ["lastInstance"] = LastInstance,
                     ["backupRetention"] = BackupRetention,
+                    ["proxyUrl"] = ProxyUrl,
                     ["savedAt"] = DateTime.Now.ToString("o")
                 };
                 File.WriteAllText(ConfigPath, root.ToJsonString(), new UTF8Encoding(false));
