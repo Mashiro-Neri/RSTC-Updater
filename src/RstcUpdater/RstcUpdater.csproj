@@ -7,9 +7,9 @@
     <LangVersion>12</LangVersion>
     <AssemblyName>RstcUpdater</AssemblyName>
     <RootNamespace>RstcUpdater</RootNamespace>
-    <Version>5.0.6</Version>
-    <AssemblyVersion>5.0.6.0</AssemblyVersion>
-    <FileVersion>5.0.6.0</FileVersion>
+    <Version>5.0.7</Version>
+    <AssemblyVersion>5.0.7.0</AssemblyVersion>
+    <FileVersion>5.0.7.0</FileVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
@@ -31,3 +31,4 @@
   </ItemGroup>
 
 </Project>
+

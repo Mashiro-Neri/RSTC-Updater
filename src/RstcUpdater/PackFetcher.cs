@@ -560,13 +560,11 @@ namespace RstcUpdater
                 if (completed != task)
                 {
                     cts.Cancel();
-                    try
-                    {
-                        await task.ConfigureAwait(false);
-                    }
-                    catch (Exception)
-                    {
-                    }
+                    // 连接阶段的取消在 .NET Framework 里不一定立刻生效：只等 2 秒，
+                    // 随后把请求当后台残留处理，否则界面会一直卡在上一帧。
+                    await Task.WhenAny(task, Task.Delay(2000)).ConfigureAwait(false);
+                    var observe = task.ContinueWith(t => { var ignored = t.Exception; }, TaskScheduler.Default);
+                    GC.KeepAlive(observe);
 
                     throw new TimeoutException("连接 " + seconds + " 秒无响应，切换下载源");
                 }

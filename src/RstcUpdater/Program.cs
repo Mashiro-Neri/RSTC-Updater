@@ -583,7 +583,8 @@ namespace RstcUpdater
 
         private static int VerifyInstall(string gameDir)
         {
-            ProgressLine.Clear();
+            // 整合包可能仍在后台下载：打印校验卡片期间暂停进度条刷新，避免卡片首行被覆盖。
+            ProgressLine.Suspend();
             var rows = new List<(string Label, string ValueMarkup)>();
 
             bool allOk = true;
@@ -641,6 +642,7 @@ namespace RstcUpdater
                 rows.Add(("目录总量", "[red]无法统计[/]"));
                 Ui.Card("安装校验", rows);
                 Console.Error.WriteLine("INSTALL_VERIFY=FAIL");
+                ProgressLine.Resume();
                 return ExitInstallVerifyFailed;
             }
 
@@ -651,10 +653,12 @@ namespace RstcUpdater
             if (allOk)
             {
                 AnsiConsole.MarkupLine("[green]INSTALL_VERIFY=PASS[/]");
+                ProgressLine.Resume();
                 return ExitOk;
             }
 
             Console.Error.WriteLine("INSTALL_VERIFY=FAIL");
+            ProgressLine.Resume();
             return ExitInstallVerifyFailed;
         }
 

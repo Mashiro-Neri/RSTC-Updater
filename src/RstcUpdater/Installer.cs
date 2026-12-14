@@ -353,15 +353,42 @@ namespace RstcUpdater
         private static void StartPackWatch(Task<string> packTask)
         {
             var watch = Stopwatch.StartNew();
+            var sourceWatch = Stopwatch.StartNew();
+            var byteWatch = Stopwatch.StartNew();
+            string source = "";
+            long lastBytes = -1;
             var thread = new Thread(() =>
             {
                 while (!packTask.IsCompleted)
                 {
                     try
                     {
-                        if (ProgressLine.Parallel && PackFetcher.LastBytes == 0 && watch.ElapsedMilliseconds > 1500)
+                        if (ProgressLine.Parallel)
                         {
-                            ProgressLine.SetPackConnecting((int)watch.Elapsed.TotalSeconds, PackFetcher.ActiveSource);
+                            long bytes = PackFetcher.LastBytes;
+                            string current = PackFetcher.ActiveSource ?? "";
+                            if (current != source)
+                            {
+                                source = current;
+                                sourceWatch.Restart();
+                            }
+
+                            if (bytes == 0)
+                            {
+                                if (watch.ElapsedMilliseconds > 1500)
+                                {
+                                    ProgressLine.SetPackConnecting((int)sourceWatch.Elapsed.TotalSeconds, source);
+                                }
+                            }
+                            else if (bytes != lastBytes)
+                            {
+                                lastBytes = bytes;
+                                byteWatch.Restart();
+                            }
+                            else if (byteWatch.Elapsed.TotalSeconds >= 5)
+                            {
+                                ProgressLine.SetPackStalled((int)byteWatch.Elapsed.TotalSeconds);
+                            }
                         }
                     }
                     catch (Exception)

@@ -16,7 +16,9 @@ namespace RstcUpdater
         private static int _vanillaWaitSeconds;
         private static int _fileDone, _fileTotal;
         private static int _packConnectSeconds;
+        private static int _packStallSeconds;
         private static string _packSource = "";
+        private static bool _suspended;
         private static readonly object RenderGate = new object();
 
         public static bool Parallel
@@ -79,6 +81,25 @@ namespace RstcUpdater
             Console.Out.Flush();
         }
 
+        /// <summary>打印卡片等多行输出前暂停刷新，避免进度条盖住卡片首行。</summary>
+        public static void Suspend()
+        {
+            lock (RenderGate)
+            {
+                _suspended = true;
+                Clear();
+            }
+        }
+
+        public static void Resume()
+        {
+            lock (RenderGate)
+            {
+                _suspended = false;
+            }
+            DrawParallel();
+        }
+
         public static void BeginParallel()
         {
             ParallelRequested = false;
@@ -90,7 +111,9 @@ namespace RstcUpdater
             _vanillaWaitSeconds = 0;
             _fileDone = _fileTotal = 0;
             _packConnectSeconds = 0;
+            _packStallSeconds = 0;
             _packSource = "";
+            _suspended = false;
         }
 
         /// <summary>原版下载尚未产生字节时（CmlLib 正在核对本地文件），每秒刷新已等待秒数。</summary>
@@ -117,8 +140,16 @@ namespace RstcUpdater
             lock (RenderGate)
             {
                 _packConnectSeconds = seconds;
+                _packStallSeconds = 0;
                 _packSource = source ?? "";
             }
+            DrawParallel();
+        }
+
+        /// <summary>整合包已收到字节但长时间没新增（镜像限速/连接半死）时显示等待秒数。</summary>
+        public static void SetPackStalled(int seconds)
+        {
+            _packStallSeconds = seconds;
             DrawParallel();
         }
 
@@ -135,6 +166,7 @@ namespace RstcUpdater
             _pDone = done;
             _pTotal = total;
             _pSpeed = speed;
+            _packStallSeconds = 0;
             DrawParallel();
         }
 
@@ -187,6 +219,10 @@ namespace RstcUpdater
 
             lock (RenderGate)
             {
+                if (_suspended)
+                {
+                    return;
+                }
                 DrawParallelCore();
             }
         }
@@ -215,7 +251,8 @@ namespace RstcUpdater
                 string pShort = _pFinished
                     ? "完成"
                     : _pTotal > 0
-                        ? Percent(_pDone, _pTotal) + "%"
+                        ? Percent(_pDone, _pTotal) + "%" +
+                          (_packStallSeconds >= 5 ? " 等待" + _packStallSeconds + "s" : "")
                         : _packConnectSeconds >= 2 ? "连接中 " + _packConnectSeconds + "s" : "准备中";
                 string shortLine = string.Format("\r  原版 {0}  整合包 {1}  合计 {2:F1} MB/s   ",
                     vShort, pShort,
@@ -247,6 +284,10 @@ namespace RstcUpdater
                     : _packConnectSeconds >= 2
                         ? "连接中 " + _packConnectSeconds + "s" + (string.IsNullOrEmpty(_packSource) ? "" : " · " + _packSource)
                         : "准备中";
+            if (_pTotal > 0 && _packStallSeconds >= 5)
+            {
+                pInfo += " · 等待 " + _packStallSeconds + "s";
+            }
             string tail = string.Format("   合计 {0:F1} MB/s   ",
                 (_vFinished ? 0 : _vSpeed) + (_pFinished ? 0 : _pSpeed));
 
