@@ -269,7 +269,9 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - 回归：smoke 32/32、menu 12/12、language 12/12（证据 `evidence/v1/smoke|menu-smoke|language-smoke/bfa45ea…/`）。
 - stdin 重定向：空输入无参数启动 exit 0，stderr 0 字节（`evidence/release/5.0.5/stdin-redirect.*`）。
 - `--status`：2,326 / 2,260 / 2,168 ms，含关键文件扫描；此前 696 ms 为未加扫描的测量，已作废（`evidence/release/5.0.5/status-*.txt`）。
-- `--check-self`（部署后）：当前 5.0.5 / 远端 v5.0.5 / 已是最新。
+- 部署后 `--check-self`：当前 5.0.5 / 远端 v5.0.5 / 已是最新。
+- **E1 真实自更新复测**：GitHub Release 的 5.0.4 副本 `--check-self` 显示“发现新版本 v5.0.5”，`--self-update-apply` 下载/校验后自动替换为 `5.0.5+bfa45ea…`（`evidence/acceptance/20261214_selfupdate-5.0.5/`）。
+- **E2 真实回滚复测**：同副本加 `RSTC_SELFUPDATE_FORCE_FAIL=1`，版本保持 5.0.4、20 个文件、无 `.rstc-tmp` 残留，`%TEMP%\rstc-selfupdate-error.txt` 有记录（同上目录）。
 
 ### 27.3 发布与部署
 
