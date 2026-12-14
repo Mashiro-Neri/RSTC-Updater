@@ -455,21 +455,19 @@ namespace RstcUpdater
             var measured = new List<(KeyValuePair<string, string> Candidate, double Speed)>();
             if (!SuppressProgress)
             {
-                AnsiConsole.MarkupLine("[grey]  整合包镜像测速（" + all.Count + " 个源并行，约 3 秒）…[/]");
+                AnsiConsole.MarkupLine("[grey]  整合包镜像测速（" + all.Count + " 个源依次，每个最多 3 秒）…[/]");
             }
 
-            Task<double>[] probeTasks = all.Select(c => Task.Run(() => ProbeSpeed(c.Key))).ToArray();
-            Task.WaitAll(probeTasks);
+            // 串行测速：并行探测会互相抢带宽，5 个源各 0.1 MiB/s 这种结果不可信。
             for (int i = 0; i < all.Count; i++)
             {
-                measured.Add((all[i], probeTasks[i].Result));
-            }
-
-            string report = string.Join(" · ", measured.Select(m =>
-                m.Candidate.Value + " " + (m.Speed > 0 ? m.Speed.ToString("F1") + " MiB/s" : "失败")));
-            if (!SuppressProgress)
-            {
-                AnsiConsole.MarkupLine("[grey]测速：[/]" + Markup.Escape(report));
+                double speed = ProbeSpeed(all[i].Key);
+                measured.Add((all[i], speed));
+                if (!SuppressProgress)
+                {
+                    AnsiConsole.MarkupLine("[grey]  " + Markup.Escape(all[i].Value) + " " +
+                                           (speed > 0 ? speed.ToString("F2") + " MiB/s" : "失败") + "[/]");
+                }
             }
 
             var ordered = measured
@@ -477,10 +475,23 @@ namespace RstcUpdater
                 .Select(m => m.Candidate)
                 .ToList();
             double best = measured.Max(m => m.Speed);
+            bool allSlow = best < MirrorFloorSpeed;
             if (!SuppressProgress)
             {
-                AnsiConsole.MarkupLine("[cyan]下载源[/] 自动测速选择 " + Markup.Escape(ordered[0].Value) +
-                                       (best > 0 ? "（" + best.ToString("F1") + " MiB/s）" : "（测速失败，按顺序尝试）"));
+                if (best <= 0)
+                {
+                    AnsiConsole.MarkupLine("[yellow]下载源[/] 测速全部失败，按顺序尝试");
+                }
+                else if (allSlow)
+                {
+                    AnsiConsole.MarkupLine("[yellow]下载源[/] 所有镜像都很慢，选择最快的 " + Markup.Escape(ordered[0].Value) +
+                                           "（" + best.ToString("F2") + " MiB/s）；可稍后重试或手动选源");
+                }
+                else
+                {
+                    AnsiConsole.MarkupLine("[cyan]下载源[/] 自动测速选择 " + Markup.Escape(ordered[0].Value) +
+                                           "（" + best.ToString("F2") + " MiB/s）");
+                }
             }
 
             lock (CandidateCacheGate)
@@ -492,17 +503,19 @@ namespace RstcUpdater
             return ordered;
         }
 
-        /// <summary>测速：读取最多 512 KiB（3 秒上限），返回 MiB/s；数据不足或失败返回 -1。</summary>
+        /// <summary>低于这个速度视为“很慢”，仅在所有源都很慢时兜底选用（MiB/s）。</summary>
+        private const double MirrorFloorSpeed = 0.2;
+
+        /// <summary>测速：读 1 MiB，按“首包到达后的传输时间”算速度；数据不足或失败返回 -1。</summary>
         private static double ProbeSpeed(string url)
         {
             try
             {
-                const int targetBytes = 524288;
-                using (var http = NetworkConfig.CreateHttpClient(TimeSpan.FromSeconds(10)))
+                const int targetBytes = 1048576;
+                using (var http = NetworkConfig.CreateHttpClient(TimeSpan.FromSeconds(6)))
                 using (var request = new HttpRequestMessage(HttpMethod.Get, url))
                 {
                     request.Headers.Range = new RangeHeaderValue(0, targetBytes - 1);
-                    var watch = Stopwatch.StartNew();
                     using (var response = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
                         .GetAwaiter().GetResult())
                     {
@@ -512,6 +525,7 @@ namespace RstcUpdater
                         }
 
                         long bytes = 0;
+                        var transfer = new Stopwatch();
                         using (var stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
                         using (var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(3)))
                         {
@@ -527,6 +541,10 @@ namespace RstcUpdater
                                         break;
                                     }
 
+                                    if (!transfer.IsRunning)
+                                    {
+                                        transfer.Start();
+                                    }
                                     bytes += read;
                                 }
                             }
@@ -535,13 +553,14 @@ namespace RstcUpdater
                             }
                         }
 
-                        watch.Stop();
-                        if (bytes < 32768 || watch.ElapsedMilliseconds <= 0)
+                        transfer.Stop();
+                        if (bytes < 65536)
                         {
                             return -1;
                         }
 
-                        return bytes / 1048576.0 / (watch.ElapsedMilliseconds / 1000.0);
+                        double seconds = Math.Max(0.15, transfer.Elapsed.TotalSeconds);
+                        return bytes / 1048576.0 / seconds;
                     }
                 }
             }
