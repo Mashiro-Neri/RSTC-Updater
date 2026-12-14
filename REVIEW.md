@@ -305,6 +305,7 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 
 - 构建 `0468a1f`：0 警告 0 错误，exe `5.0.6+0468a1f…`（239,104 B）。
 - 回归：smoke 32/32、menu-smoke 12/12、language-smoke 12/12（`evidence/v1/*/0468a1fd309ef350483f7dcd8561a2709dfd4159/`）。
-- 真实安装 `C:\Temp\rstc-test506`：日志新增「整合包镜像测速（5 个源并行，约 3 秒）…」与逐源结果（GitHub 直连 0.2 MiB/s、gh-proxy/hk 0.0、llkk/edgeone 失败），随后并行下载、Fabric、整包应用全部完成，`PACK_APPLY=PASS`、`EXIT=0`；全程无长时间静默。
+- 真实安装 1（`C:\Temp\rstc-test506`）：日志新增「整合包镜像测速（5 个源并行，约 3 秒）…」与逐源结果（GitHub 直连 0.2 MiB/s、gh-proxy/hk 0.0、llkk/edgeone 失败），随后并行下载、Fabric、整包应用全部完成，`PACK_APPLY=PASS`、`EXIT=0`；全程无长时间静默。
+- 真实安装 2（`C:\Temp\rstc-test506b`，日志 `evidence/acceptance/20261214_install-5.0.6/install.log`）：本次网络下 5 个探针全部超时，界面明确显示「测速：… 失败」并「测速失败，按顺序尝试」，下载仍按 GitHub 直连完成（`PACK_APPLY=PASS`、`EXIT=0`）——说明探针失败不再表现为 0.0，也不阻塞下载。
 - 产物：`RSTC-Updater-5.0.6.zip` 1,954,116 B，sha256 `B2E941043AF6D18A322F61BE82B97DA903144E6D7F4D9813236D9F2293B77C5B`；`PACK_VALIDATE=PASS`（checks=3）；tag `v5.0.6`；Release digest 一致。
 - 部署：稳定目录换 5.0.6（旧文件备份 `_bak-5.0.6`），`--check-self` 显示 当前 5.0.6 / 远端 v5.0.6 / 已是最新。
