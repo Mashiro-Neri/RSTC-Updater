@@ -197,6 +197,12 @@ namespace RstcUpdater
                     Console.Error.WriteLine("操作失败: " + ex.GetType().Name + ": " + ex.Message);
                 }
 
+                // Ctrl+C 已经中断了当前操作：直接退出菜单，不再要求多按一次键。
+                if (tui && Tui.CancelRequested)
+                {
+                    return 0;
+                }
+
                 AnsiConsole.WriteLine();
                 AnsiConsole.MarkupLine("[grey]  按任意键返回菜单…[/]");
                 if (!ScriptMode)
@@ -1025,18 +1031,30 @@ namespace RstcUpdater
                         break;
                     }
 
-                    string proxy = TextPromptInput("HTTP 代理（可留空，例 http://127.0.0.1:7890；b 返回）:", "", true);
+                    string proxy = TextPromptInput("HTTP 代理（留空=直连，auto=跟随系统，例 http://127.0.0.1:7890；b 返回）:", "", true);
                     if (proxy == null)
                     {
                         continue;
                     }
 
-                    NetworkConfig.ProxyUrl = string.IsNullOrWhiteSpace(proxy) ? string.Empty : proxy.Trim();
-                    config.ProxyUrl = NetworkConfig.ProxyUrl;
-                    config.Save();
-                    Ui.Note(NetworkConfig.ProxyUrl.Length == 0
-                        ? "已关闭代理（直连，不再使用系统代理）"
-                        : "代理已设置并保存：" + NetworkConfig.ProxyUrl);
+                    string proxyInput = proxy.Trim();
+                    if (string.Equals(proxyInput, "auto", StringComparison.OrdinalIgnoreCase) ||
+                        proxyInput == "跟随系统")
+                    {
+                        NetworkConfig.ProxyUrl = null;
+                        config.ProxyUrl = null;
+                        config.Save();
+                        Ui.Note("已恢复跟随系统代理（auto）");
+                    }
+                    else
+                    {
+                        NetworkConfig.ProxyUrl = proxyInput.Length == 0 ? string.Empty : proxyInput;
+                        config.ProxyUrl = NetworkConfig.ProxyUrl;
+                        config.Save();
+                        Ui.Note(NetworkConfig.ProxyUrl.Length == 0
+                            ? "已关闭代理（直连，不再使用系统代理）"
+                            : "代理已设置并保存：" + NetworkConfig.ProxyUrl);
+                    }
                 }
             }
 

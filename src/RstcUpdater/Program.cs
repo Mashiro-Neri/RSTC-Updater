@@ -45,9 +45,27 @@ namespace RstcUpdater
         private const int ExitInstallVerifyFailed = 8;
         private const int ExitCancelled = 130;
 
+        /// <summary>命令行模式同样应用菜单里保存的代理设置（与菜单一致：配置优先于环境变量）。</summary>
+        private static void ApplySavedConfig()
+        {
+            try
+            {
+                AppConfig config = AppConfig.Load();
+                if (config.ProxyUrl != null)
+                {
+                    NetworkConfig.ProxyUrl = config.ProxyUrl;
+                }
+            }
+            catch (Exception)
+            {
+                // 配置读取失败不影响命令行执行
+            }
+        }
+
         private static async Task<int> Main(string[] args)
         {
             Console.OutputEncoding = Encoding.UTF8;
+            ApplySavedConfig();
 
             if (args.Length == 0)
             {
