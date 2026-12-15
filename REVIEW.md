@@ -375,7 +375,54 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 ### 29.5 收尾：验证、部署与产物（2026-12-15 晚）
 
 - 恢复工作后重新 dotnet build -c Release -o src\RstcUpdater\bin\Release\net48：0 警告 0 错误，exe ProductVersion 5.3.0+0868c98bd17680c6c162522879ce565156832df9。
-- scripts/release/build-updater-zip.ps1 -OutDir evidence/release/5.3.0 → RSTC-Updater-5.3.0.zip 1,964,663 B，sha256  8B09672B523332E670DEB4D9CF94B655BC40A6A17E607A93A381A7FE15A004F；alidate-pack.ps1 -Kind updater → PACK_VALIDATE=PASS（checks=3 failures=0，16 DLL，无 PCL/）。
+- scripts/release/build-updater-zip.ps1 -OutDir evidence/release/5.3.0 → RSTC-Updater-5.3.0.zip 1,964,663 B，sha256 08B09672B523332E670DEB4D9CF94B655BC40A6A17E607A93A381A7FE15A004F；validate-pack.ps1 -Kind updater → PACK_VALIDATE=PASS（checks=3 failures=0，16 DLL，无 PCL/）。
 - 部署到稳定目录 E:\其他文件\RSTC-Updater-5.0.1\：先把旧的非 bat 文件（19 个）备份到 _bak-5.3.0，再覆盖（20 个非 bat 文件），保留用户的两个 启动*.bat。RstcUpdater.exe 版本 5.3.0+0868c98。
 - 文档同步到 5.3.0：本文件、docs/验收指引.md、docs/交付说明.md、docs/发布检查清单.md §G、PROJECT_PROFILE.md、README.md（迁移向导与 CLI）。
 - 未建 tag、未推 GitHub Release（发布纪律）；未重跑全量安装（5.3.0 仅改迁移与菜单流程，smoke/menu/language 已在 13d681d 工作树上 PASS）。
+
+## 30. 5.4.0 安全收尾：更新删除、半成品清理与迁移失败回滚（2026-12-15）
+
+### 30.1 背景
+
+- 独立审查 reviewer-518 对 5.3.0 提出 P0/W 项（更新成功后旧标记未清、半成品目录无法识别与清理、更新计划删除文案含糊、迁移部分失败/取消/回滚不完整时仍可能报成功、只读目标与联接来源处理不足、窄窗口进度行折行等）。
+- 用户要求：把审查项完整收尾并交付，不中途反复询问；HUD 风格保持冻结，玩家真实目录继续只读。
+
+### 30.2 实现（提交 `77cbf6f`）
+
+- 安装中标记与更新删除：`Installer.InstallFlowAsync` 在写入实例前放 `.rstc-installing`（`IncompleteMarker`）并在成功后删除；`UpdaterFlow` 在整包更新成功后也删除旧标记，避免已更新实例永被误判为半成品。CLI `--update` 默认删除包外本地文件、`--keep` 可保留，计划卡文案为「不在新包内（N 个本地文件；命令行 --update 默认删除，--keep 可保留）」；菜单更新预览用新增的 `MultiSelectPrompt` 让用户勾选要删除的本地文件（不勾选 = 全部保留，参看 `Menu.cs` 1696 行附近）。
+- 半成品实例：`Installer.IsIncompleteInstallation(gameDir, name)` 在目录没有 `RSTC_version.txt` 与 `modrinth.index.json` 时，有 `.rstc-installing` 标记、或存在实例 json 却无同名 jar（A2 平铺实例特征）即视为未完成；旧版 `json+jar` 视为完整，原版版本目录不误判。`Installer.DeleteIncompleteInstallation` 只删除 `versions` 下确认为未完成的实例，返回 null 表示成功，否则返回可读原因。菜单自定义安装遇到同名半成品会给出「删除这个未完成的目录，继续用这个实例名安装 / 保留它，换个实例名 / 返回菜单」三选，删除前二次确认并明确不进备份；快速安装遇到遗留半成品会提示并另用新名字，不动旧目录。
+- 迁移健壮性（`Migration.cs`）：
+  - `ResolveSources(path, gameDir)` 优先解析 `versions/*` 实例，不把 `.minecraft` 根自身当作实例；直接指向实例目录仍可用；多实例歧义返回 exit 4 并列出候选。
+  - `WalkFiles` 不跟随联接/符号链接，扫描到链接或读取失败时拒绝迁移且不写入任何文件（`无法完整读取来源目录，未写入任何文件`）。
+  - 覆盖前先登记备份；写入后校验失败、只读目标、异常、用户取消（菜单 Esc、CLI Ctrl+C，exit 130）都会回滚：删除本次新建文件、按备份恢复被覆盖文件；备份目录保留供人工核对。
+  - 回滚结果如实上报：`MigrationReport` 的 `RolledBack` / `RollbackRestored` / `RollbackRemoved` / `RollbackFailed`（失败项列表），只有备份全部恢复且无失败项才 `RolledBack=true`；备份缺失等导致回滚不完整时输出「回滚未完全成功」，不得声称已回滚；成功校验才输出 PASS。
+  - CLI 校验 `--categories` 白名单，未知类别直接报错；帮助文本更新 `--from-path`、`--mode` 与退出码 130。
+- 下载/进度：`PackFetcher.AbortRequested` 取消时立即中止等待；`ProgressLine.DrawTransfer` 按窗口宽度逐级缩短尾部信息与进度条，避免窄窗口折行。
+- 版本：`RstcUpdater.csproj` Version/AssemblyVersion/FileVersion 升至 5.4.0；`InternalsVisibleTo("RstcMigrationHarness")` 仅供测试程序集访问内部方法。
+
+### 30.3 验证（Release 构建，提交 `77cbf6f` / `0c33041` 同码）
+
+- `dotnet build src\RstcUpdater\RstcUpdater.csproj -c Release`：0 警告 0 错误；exe `ProductVersion=5.4.0+0c33041e784fa9daf489d836fd7c5e503cbb92de`。
+- 回归（证据目录 `evidence/v1/*/77cbf6fb4faff29584212e061ac80a915d024ecd/`）：
+  - `smoke.ps1 -GameDir C:\Temp\rstc-smoke54\game`：32/32 PASS（`V1_SMOKE=PASS`），覆盖新装、计划预览、整包更新、坏包拒绝、迁移默认拒绝/显式覆盖/只读目标失败回滚、自更新检查、状态检查。
+  - `menu-smoke.ps1 -GameDir C:\Temp\rstc-smoke54\menu-game`：12/12 PASS（`V1_MENU_SMOKE=PASS`），脚本驱动真实 HUD：安装、关键文件检查、迁移、自更新检查、退出与异常脚本。
+  - `language-smoke.ps1 -GameDir C:\Temp\rstc-full3`：12/12 PASS（`V1_LANGUAGE_SMOKE=PASS`），覆盖 `clientVersion`/`saves` 补丁、备份与幂等。
+- 新增对抗性测试：
+  - `scripts/v1/migration-harness`（`evidence/v1/migration-harness/77cbf6f…/harness.txt`）：25 个 `[OK]`，`MIGRATION_HARNESS=PASS`。覆盖 F1 写入后校验失败→回滚且报告失败；F2 只读目标→回滚；F3 取消→删除新文件、恢复被覆盖文件、报告 `rolledBack=True restored=1 removed=1`；W1 `versions` 优先；W3 备份缺失时不得声称已回滚；W4 联接来源拒绝且秘密文件不进入目标。
+  - `scripts/v1/state-harness`（`evidence/v1/state-harness/77cbf6f…/harness.txt`）：11 项 `PASS`，`STATE_HARNESS=PASS`。覆盖完成标记判定、`RSTC_version.txt` 完整、拒绝删除完整实例、旧版 json 无 jar 判定、`modrinth.index.json` 不误判、非法实例名拒绝、删除半成品成功与不存在目录。
+- 部署后实测：稳定目录 `RstcUpdater.exe --check-self` exit 0：当前 5.4.0、远端 v5.0.6、结论「已是最新版本（当前 5.4.0）」（远端较旧，不触发降级）。
+
+### 30.4 产物、部署与收尾
+
+- `scripts/release/build-updater-zip.ps1 -OutDir evidence/release/5.4.0` → `evidence/release/5.4.0/RSTC-Updater-5.4.0.zip`：1,970,428 B，sha256 `08D8933F6045BEE39B12ADB17EDB13A135BA31981638B80A0CECDDE8EFB08726`（同名 `.sha256.txt`）。
+- `validate-pack.ps1 -Kind updater` → `PACK_VALIDATE=PASS`（checks=3 failures=0；含 exe、16 DLL、无 `PCL/`，`evidence/release/5.4.0/validate.txt`）；包内 exe 版本 `5.4.0+0c33041…`，与构建一致。
+- 部署到稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\`：先备份现有 20 个非 bat 文件到 `_bak-5.4.0`；从包覆盖 19 个文件（不含 `启动.bat`），sha256 逐一比对 0 不一致；用户两个 `启动*.bat` 哈希未变；旧 `RstcUpdater.pdb` 已备份后移除（不在发布包内）。稳定目录部署后 21 个文件，exe 版本 `5.4.0+0c33041e784fa9daf489d836fd7c5e503cbb92de`。
+- 仓库卫生：`.gitignore` 增加 `scripts/**/bin/`、`scripts/**/obj/`，测试程序集构建产物不再入库（提交 `0c33041`）；并修复 §29.5 两条记录中两处误入的控制字符（NUL/垂直制表），内容不变。
+- 文档同步：本文件、`docs/发布检查清单.md`（§H）、`docs/验收指引.md`、`docs/交付说明.md`、`PROJECT_PROFILE.md`。
+
+### 30.5 已知限制
+
+- 未建 tag / 未推 GitHub Release（5.0.7 起的发布纪律：需用户先同意）；GitHub 最新 Release 仍是 v5.0.6，因此在线自更新不会把用户升到 5.4.0，本地稳定目录即交付物。
+- 本版未重跑在线全量安装（约 90 s / 936 MiB）；5.4.0 对安装路径只新增完成标记、清理半成品与成功后的删除，已由 `smoke` 本地安装与两个 harness 覆盖，真实安装链路自 5.1.0 起未变更。
+- 迁移写入后校验对 >8 MiB 文件只比长度；失败回滚依赖备份可读；回滚不完整时程序只如实报告，人工核对备份目录仍是最终手段。
+- 自更新成功后仍以 `Environment.Exit(0)` 结束进程（既有行为，未在本版改动）；5.4.0 差异未再做独立复审，建议下一次审查覆盖 §30.2 的改动面。
