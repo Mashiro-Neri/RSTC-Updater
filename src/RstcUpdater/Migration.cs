@@ -172,7 +172,7 @@ namespace RstcUpdater
             {
                 foreach (string dir in Directory.GetDirectories(versions))
                 {
-                    if (LooksLikeInstance(dir))
+                    if (!IsReparsePoint(dir) && LooksLikeInstance(dir))
                     {
                         result.Add(CreateSource(gameDir, full, dir));
                     }
@@ -184,7 +184,7 @@ namespace RstcUpdater
                 // 没有 versions 子目录：可能直接选了 versions 目录，或含多个实例的文件夹。
                 foreach (string dir in Directory.GetDirectories(full))
                 {
-                    if (LooksLikeInstance(dir))
+                    if (!IsReparsePoint(dir) && LooksLikeInstance(dir))
                     {
                         result.Add(CreateSource(gameDir, full, dir));
                     }
@@ -246,6 +246,64 @@ namespace RstcUpdater
             return parent ?? instanceDir;
         }
 
+        private static bool IsReparsePoint(string path)
+        {
+            try
+            {
+                return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+            }
+            catch (Exception)
+            {
+                // 读不到属性由后续枚举统一记错误；这里不当作联接，避免吞掉真实原因。
+                return false;
+            }
+        }
+
+        /// <summary>path 到 top（含两端）之间是否存在联接/符号链接。用于拦住类别根或顶层单文件的联接。</summary>
+        private static bool ChainHasReparsePoint(string top, string path)
+        {
+            string stop;
+            string cur;
+            try
+            {
+                stop = NormalizeDir(top);
+                cur = NormalizeDir(path);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+
+            for (int guard = 0; guard < 128; guard++)
+            {
+                if (cur.Length < stop.Length)
+                {
+                    break;
+                }
+
+                if (IsReparsePoint(cur))
+                {
+                    return true;
+                }
+
+                if (string.Equals(cur, stop, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(Path.GetFileName(cur), string.Empty, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                string parent = Path.GetDirectoryName(cur.TrimEnd('\\'));
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, cur, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
+                cur = parent;
+            }
+
+            return false;
+        }
+
         /// <summary>把类别解析成实际源路径（支持 XaeroWaypoints* 多目录）。</summary>
         private static List<string> ResolvePaths(string instanceDir, Category category, string path, List<string> errors = null)
         {
@@ -290,6 +348,14 @@ namespace RstcUpdater
                 {
                     foreach (string src in ResolvePaths(sourceDir, category, path, errors))
                     {
+                        // 枚举只检查条目本身：类别根目录（如 versions\X\saves）或顶层单文件如果本身是联接，
+                        // 直接走进去就会把外部文件带进来。这里连同实例目录到该路径的每一级都检查。
+                        if (ChainHasReparsePoint(sourceDir, src))
+                        {
+                            errors.Add("来源包含联接/符号链接（未跟随）: " + src);
+                            continue;
+                        }
+
                         if (Directory.Exists(src))
                         {
                             string dstRoot = Path.Combine(targetDir, Path.GetFileName(src));
@@ -826,6 +892,15 @@ namespace RstcUpdater
             report.Finished = DateTime.Now;
             try
             {
+                if (string.IsNullOrEmpty(report.BackupRoot) && !string.IsNullOrEmpty(report.TargetDir))
+                {
+                    // 早期拒绝（来源缺失、冲突、重叠等）也写报告，便于事后核对；
+                    // 目录名沿用 rstc-backup/migrate_<时间戳>，与正常运行的报告位置一致。
+                    string normalized = NormalizeDir(report.TargetDir);
+                    report.BackupRoot = Path.Combine(GuessRoot(normalized), "rstc-backup",
+                        "migrate_" + report.Started.ToString("yyyyMMdd_HHmmss_fff"));
+                }
+
                 if (!string.IsNullOrEmpty(report.BackupRoot))
                 {
                     Directory.CreateDirectory(report.BackupRoot);

@@ -105,24 +105,56 @@ namespace RstcUpdater
             int width = SafeWindowWidth();
             int barWidth = 24;
             string tail = tailFull;
+            bool showBar = true;
             if (width > 0)
             {
                 // 逐级收缩：宽屏完整显示；80 列去掉“剩余”与文件名；窄屏用最短尾串并按剩余列数缩条，绝不折行。
-                int available = width - 1;
+                int available = Math.Max(1, width - 1);
                 if (VisibleLength(head) + barWidth + VisibleLength(tail) > available)
                 {
                     tail = tailShort;
-                    barWidth = Math.Max(10, Math.Min(barWidth, available - VisibleLength(head) - VisibleLength(tail)));
+                    barWidth = Math.Min(barWidth, available - VisibleLength(head) - VisibleLength(tail));
                 }
 
-                if (VisibleLength(head) + barWidth + VisibleLength(tail) > available)
+                if (barWidth < 10)
                 {
                     tail = tailMini;
-                    barWidth = Math.Max(4, Math.Min(barWidth, available - VisibleLength(head) - VisibleLength(tail)));
+                    barWidth = Math.Min(24, available - VisibleLength(head) - VisibleLength(tail));
                 }
 
-                int used = VisibleLength(head) + barWidth + VisibleLength(tail);
-                suffix = TruncateToWidth(suffix, Math.Max(0, width - used - 2));
+                if (barWidth < 4)
+                {
+                    // 窗口窄到连 4 格条都放不下（约 ≤17 列）：放弃进度条，只留标签与百分比。
+                    showBar = false;
+                }
+                else
+                {
+                    int used = VisibleLength(head) + barWidth + VisibleLength(tail);
+                    suffix = TruncateToWidth(suffix, Math.Max(0, width - used - 2));
+                }
+            }
+
+            if (!showBar)
+            {
+                string compact = "  " + label + " " + percent + "%";
+                if (VisibleLength(compact) > width - 1)
+                {
+                    compact = " " + percent + "%";
+                }
+
+                compact = TruncateToWidth(compact, Math.Max(0, width - 1));
+                Console.ForegroundColor = ConsoleColor.Gray;
+                Console.Write("\r" + compact);
+                Console.ResetColor();
+                int compactLength = VisibleLength(compact);
+                if (_lastLength > compactLength)
+                {
+                    Console.Write(new string(' ', _lastLength - compactLength));
+                }
+
+                _lastLength = compactLength;
+                Console.Out.Flush();
+                return;
             }
 
             int filled = Math.Max(0, Math.Min(barWidth, percent * barWidth / 100));

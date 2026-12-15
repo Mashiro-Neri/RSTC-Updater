@@ -910,8 +910,13 @@ namespace RstcUpdater
                         modeText = NextArgument(args, ref i, "--mode");
                         break;
                     case "--categories":
-                        keys = NextArgument(args, ref i, "--categories")
-                            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+                        string rawKeys = NextArgument(args, ref i, "--categories");
+                        keys = rawKeys.Split(',').Select(k => k.Trim()).ToList();
+                        if (keys.Count == 0 || keys.Any(k => k.Length == 0))
+                        {
+                            throw new UsageException("--categories 需要逗号分隔的类别，例如 --categories saves,options（不支持空项）");
+                        }
+
                         break;
                     case "--overwrite":
                         overwrite = true;
@@ -1059,10 +1064,15 @@ namespace RstcUpdater
                             return report.Cancelled ? 130 : 2;
                         }
 
-                        if (report.Files == 0)
+                        if (report.Files == 0 && report.SkippedIdentical + report.SkippedExisting == 0)
                         {
                             Console.Error.WriteLine("来源实例的所选类别里没有可迁移的文件: " + source.Dir);
                             return 2;
+                        }
+
+                        if (report.Files == 0)
+                        {
+                            Console.WriteLine("目标已是最新，无需复制文件。");
                         }
 
                         Console.WriteLine(report.Message);

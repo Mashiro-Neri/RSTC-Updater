@@ -18,13 +18,19 @@ namespace RstcUpdater
         public const string IncompleteMarker = ".rstc-installing";
 
         /// <summary>
-        /// 目录存在但没有 RSTC_version.txt / modrinth.index.json 时，判断它是否是本更新器上次未装完的实例。
-        /// 有安装中标记，或存在实例 json 却没有独立 jar（A2 平铺实例的特征）即视为未完成。
-        /// 完整实例、原版版本目录等其它目录返回 false（走普通的“同名已存在”提示）。
+        /// 只有本更新器在写入实例前放的安装中标记（.rstc-installing）才算“上次安装未完成”。
+        /// 不再用“有 json 没 jar”之类的通用启发式：那会把 Fabric/Forge 的原版 profile 误判成半成品。
+        /// 成功安装会删除标记；校验通过前出现标记、或中途崩溃留下标记，都按未完成处理。
         /// </summary>
         public static bool IsIncompleteInstallation(string gameDir, string instanceName)
         {
             if (string.IsNullOrEmpty(gameDir) || !PackApplier.IsSafeInstanceName(instanceName))
+            {
+                return false;
+            }
+
+            if (string.Equals(instanceName, Provisioner.TargetVersion, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(instanceName, Provisioner.FabricVersionId, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
@@ -35,19 +41,8 @@ namespace RstcUpdater
                 return false;
             }
 
-            if (File.Exists(Path.Combine(dir, "RSTC_version.txt")) || File.Exists(Path.Combine(dir, "modrinth.index.json")))
-            {
-                return false;
-            }
-
-            if (File.Exists(Path.Combine(dir, IncompleteMarker)))
-            {
-                return true;
-            }
-
-            string json = Path.Combine(dir, instanceName + ".json");
-            string jar = Path.Combine(dir, instanceName + ".jar");
-            return File.Exists(json) && !File.Exists(jar);
+            // 标记在写入实例前放置、只有成功后才删除，因此它的存在就说明上次没有成功完成。
+            return File.Exists(Path.Combine(dir, IncompleteMarker));
         }
 
         /// <summary>
@@ -100,7 +95,7 @@ namespace RstcUpdater
             {
                 if (IsIncompleteInstallation(gameDir, instanceName))
                 {
-                    Console.Error.WriteLine("上次安装未完成（缺少 RSTC_version.txt）: " + instanceDir);
+                    Console.Error.WriteLine("上次安装未完成（存在安装中标记 " + IncompleteMarker + "）: " + instanceDir);
                     Console.Error.WriteLine("请在菜单「安装到新目录」里用同一个实例名重试并清理该目录，或换一个实例名。");
                 }
                 else
@@ -357,18 +352,20 @@ namespace RstcUpdater
 
             // 4) 实例（默认 A2 自包含平铺）
             Ui.Note("创建实例 " + instanceName + "（A2 平铺）…");
-            if (!Provisioner.CreateInstance(gameDir, instanceName, "A2", fabric))
-            {
-                return 7;
-            }
-
+            // 先把“安装中”标记落到实例目录，再开始写 json/jar；这样建到一半崩溃也能被下次识别。
             try
             {
+                Directory.CreateDirectory(instanceDir);
                 File.WriteAllText(Path.Combine(instanceDir, IncompleteMarker), DateTime.Now.ToString("o"), new UTF8Encoding(false));
             }
             catch (Exception)
             {
-                // 标记只用于下次识别未完成安装，写不进去不影响本次安装。
+                // 标记只用于下次识别未完成安装；写不进去不阻断本次安装（校验/完成仍按实测结果）。
+            }
+
+            if (!Provisioner.CreateInstance(gameDir, instanceName, "A2", fabric))
+            {
+                return 7;
             }
 
             Provisioner.EnsureLanguageCompatibility(gameDir, instanceName);

@@ -34,16 +34,34 @@ class P
         File.WriteAllText(Path.Combine(old, "mods", "a.jar"), "x");
         Check("marker => incomplete", (bool)Call("IsIncompleteInstallation", root, "OLD"));
         File.WriteAllText(Path.Combine(old, "RSTC_version.txt"), "v1");
-        Check("RSTC_version.txt => complete even with marker", !(bool)Call("IsIncompleteInstallation", root, "OLD"));
-        string refused = (string)Call("DeleteIncompleteInstallation", root, "OLD");
-        Check("refuses deleting complete instance (" + refused + ")", refused != null && Directory.Exists(old));
+        Check("marker wins over RSTC_version.txt (marker is written only before verified end)", (bool)Call("IsIncompleteInstallation", root, "OLD"));
+        File.Delete(Path.Combine(old, ".rstc-installing"));
+        Check("without marker => not incomplete even when version.txt exists", !(bool)Call("IsIncompleteInstallation", root, "OLD"));
 
         string leg = Path.Combine(root, "versions", "LEG");
         Directory.CreateDirectory(leg);
         File.WriteAllText(Path.Combine(leg, "LEG.json"), "{}");
-        Check("legacy json without jar => incomplete", (bool)Call("IsIncompleteInstallation", root, "LEG"));
+        Check("json without jar is NOT an RSTC incomplete install", !(bool)Call("IsIncompleteInstallation", root, "LEG"));
         File.WriteAllText(Path.Combine(leg, "LEG.jar"), "x");
         Check("json+jar (vanilla-like) => not incomplete", !(bool)Call("IsIncompleteInstallation", root, "LEG"));
+
+        string fabric = Path.Combine(root, "versions", "fabric-loader-0.20.1-26.3");
+        Directory.CreateDirectory(fabric);
+        File.WriteAllText(Path.Combine(fabric, "fabric-loader-0.20.1-26.3.json"), "{}");
+        Check("Fabric profile without jar is not incomplete", !(bool)Call("IsIncompleteInstallation", root, "fabric-loader-0.20.1-26.3"));
+        File.WriteAllText(Path.Combine(fabric, ".rstc-installing"), "x");
+        Check("Fabric profile id is excluded even if a stray marker exists", !(bool)Call("IsIncompleteInstallation", root, "fabric-loader-0.20.1-26.3"));
+        string vanilla = Path.Combine(root, "versions", "26.3");
+        Directory.CreateDirectory(vanilla);
+        File.WriteAllText(Path.Combine(vanilla, ".rstc-installing"), "x");
+        Check("vanilla version id is excluded from incomplete detection", !(bool)Call("IsIncompleteInstallation", root, "26.3"));
+
+        string complete = Path.Combine(root, "versions", "COMPLETE");
+        Directory.CreateDirectory(complete);
+        File.WriteAllText(Path.Combine(complete, "RSTC_version.txt"), "v1");
+        File.WriteAllText(Path.Combine(complete, "modrinth.index.json"), "{}");
+        string refused = (string)Call("DeleteIncompleteInstallation", root, "COMPLETE");
+        Check("refuses deleting complete instance (" + refused + ")", refused != null && Directory.Exists(complete));
 
         string d1 = Path.Combine(root, "versions", "DEL1");
         Directory.CreateDirectory(Path.Combine(d1, "mods"));
@@ -60,7 +78,11 @@ class P
         string mi = Path.Combine(root, "versions", "MI");
         Directory.CreateDirectory(mi);
         File.WriteAllText(Path.Combine(mi, "modrinth.index.json"), "{}");
-        Check("modrinth.index.json => not incomplete", !(bool)Call("IsIncompleteInstallation", root, "MI"));
+        Check("modrinth.index.json without marker => not incomplete", !(bool)Call("IsIncompleteInstallation", root, "MI"));
+
+        string empty = Path.Combine(root, "versions", "EMPTY");
+        Directory.CreateDirectory(empty);
+        Check("empty dir => not incomplete (no marker)", !(bool)Call("IsIncompleteInstallation", root, "EMPTY"));
 
         Directory.Delete(root, true);
         Console.WriteLine(fails == 0 ? "STATE_HARNESS=PASS" : "STATE_HARNESS=FAIL");

@@ -188,7 +188,7 @@ $rbMiss = Run-Case @('--rollback', $game, '--instance', 'RSTC-0-5-missing')
 Check '备份缺失时回滚拒绝（exit 7）' ($rbMiss.Code -eq 7) "exit=$($rbMiss.Code)"
 Check '备份缺失时输出“拒绝回滚”' ($rbMiss.Output -match '备份缺失，拒绝回滚')
 $jmiss2 = Get-Content -LiteralPath (Join-Path $imiss '.rstc-journal.json') -Raw -Encoding utf8 | ConvertFrom-Json
-Check '备份缺失时 journal 保持 writing（未标 rolledback）' ($jmiss2.status -eq 'writing') "status=$($jmiss2.status)"
+Check '备份缺失时 journal 标 failed（未标 rolledback，备份仍受保护）' ($jmiss2.status -eq 'failed') "status=$($jmiss2.status)"
 $rbMiss.Output | Out-File -FilePath (Join-Path $dir 'case8.rollback-missing.txt') -Encoding utf8
 
 # Trim 保护：在**其它实例**上再产生 4 个备份，失败 journal 的备份不得被删除

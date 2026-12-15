@@ -673,7 +673,7 @@ namespace RstcUpdater
                             MenuSetCursor(0, top + i);
                             if (i == selected)
                             {
-                                Console.BackgroundColor = ConsoleColor.DarkCyan;
+                                Console.BackgroundColor = ConsoleColor.Red;
                                 Console.ForegroundColor = ConsoleColor.White;
                                 Console.Write("  ▶ " + choices[i]);
                                 Console.ResetColor();
@@ -1192,7 +1192,7 @@ namespace RstcUpdater
                     }
 
                     string leftoverDir = Path.Combine(dir, "versions", name);
-                    Ui.Note("检测到上次未完成的安装：" + name + "（缺少完成标记 RSTC_version.txt，可能是上次安装中断或失败留下的）");
+                    Ui.Note("检测到上次未完成的安装：" + name + "（实例目录里有安装中标记 " + Installer.IncompleteMarker + "，可能是上次安装中断或失败留下的）");
                     string howToFix = SelectPrompt("如何处理这个未完成的实例目录？", new[]
                     {
                         "删除这个未完成的目录，继续用这个实例名安装",
@@ -1378,7 +1378,7 @@ namespace RstcUpdater
             {
                 if (Installer.IsIncompleteInstallation(dir, name))
                 {
-                    AnsiConsole.MarkupLine("[red]上次安装未完成（缺少 RSTC_version.txt）: " + Markup.Escape(Path.Combine(dir, "versions", name)) + "；请删除该目录后重试，或在交互菜单的「安装到新目录」里清理[/]");
+                    AnsiConsole.MarkupLine("[red]上次安装未完成（存在安装中标记 " + Installer.IncompleteMarker + "）: " + Markup.Escape(Path.Combine(dir, "versions", name)) + "；请删除该目录后重试，或在交互菜单的「安装到新目录」里清理[/]");
                 }
                 else
                 {
@@ -2052,7 +2052,7 @@ namespace RstcUpdater
                         ("说明", report.RolledBack ? "已回滚本次写入" : "回滚未完全成功"),
                         ("处理", Markup.Escape(report.Message ?? ""))
                     });
-                    if (!report.RolledBack && !string.IsNullOrEmpty(report.BackupRoot) && Directory.Exists(report.BackupRoot))
+                    if (!report.RolledBack && report.BackedUp > 0 && !string.IsNullOrEmpty(report.BackupRoot) && Directory.Exists(report.BackupRoot))
                     {
                         Ui.Note("备份保留在：" + report.BackupRoot);
                     }
@@ -2066,7 +2066,7 @@ namespace RstcUpdater
                             ? "已回滚本次写入，来源实例未改动；目标实例保持迁移前状态"
                             : "回滚未完全成功：请勿启动目标实例，按备份目录人工核对")
                     });
-                    if (!string.IsNullOrEmpty(report.BackupRoot) && Directory.Exists(report.BackupRoot))
+                    if (report.BackedUp > 0 && !string.IsNullOrEmpty(report.BackupRoot) && Directory.Exists(report.BackupRoot))
                     {
                         Ui.Note("备份保留在：" + report.BackupRoot);
                     }

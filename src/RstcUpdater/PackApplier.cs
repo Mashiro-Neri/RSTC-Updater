@@ -370,7 +370,30 @@ namespace RstcUpdater
                 string backupFiles = Path.Combine(backupRoot, "files");
                 string journalPath = Path.Combine(instanceFull, ".rstc-journal.json");
 
-                var backups = plan.Overwrites.Concat(plan.Deletes).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                // 事务必须覆盖 Apply 自己会改动的全部文件：除了包内文件，还包括最后写入的两个版本文件。
+                // 回滚时这两个文件也要恢复成旧版（首次安装则删除），否则 mod 回到旧版而版本标记停在新版。
+                string[] generatedFiles = { "modrinth.index.json", "RSTC_version.txt" };
+                var generatedOverwrites = new List<string>();
+                var generatedNewFiles = new List<string>();
+                foreach (string rel in generatedFiles)
+                {
+                    if (File.Exists(EnsureInside(instanceFull, rel)))
+                    {
+                        generatedOverwrites.Add(rel);
+                    }
+                    else
+                    {
+                        generatedNewFiles.Add(rel);
+                    }
+                }
+
+                var transactionOverwrites = plan.Overwrites.Concat(generatedOverwrites)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var transactionNewFiles = plan.NewFiles.Concat(generatedNewFiles)
+                    .Where(rel => !transactionOverwrites.Contains(rel, StringComparer.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var backups = transactionOverwrites.Concat(plan.Deletes)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 var journal = new JsonObject
                 {
                     ["versionId"] = plan.VersionId,
@@ -381,119 +404,168 @@ namespace RstcUpdater
                     ["status"] = "writing",
                     ["startedAt"] = DateTime.Now.ToString("o"),
                     ["writes"] = ToJsonArray(plan.Writes),
-                    ["overwrites"] = ToJsonArray(plan.Overwrites),
-                    ["newFiles"] = ToJsonArray(plan.NewFiles),
+                    ["overwrites"] = ToJsonArray(transactionOverwrites),
+                    ["newFiles"] = ToJsonArray(transactionNewFiles),
                     ["deletes"] = ToJsonArray(plan.Deletes)
                 };
-                File.WriteAllText(journalPath, journal.ToJsonString(), new UTF8Encoding(false));
-
-                int backedUp = 0;
-                foreach (string rel in backups)
+                bool mutated = false;
+                try
                 {
-                    string src = EnsureInside(instanceFull, rel);
-                    if (!File.Exists(src))
+                    File.WriteAllText(journalPath, journal.ToJsonString(), new UTF8Encoding(false));
+
+                    int backedUp = 0;
+                    foreach (string rel in backups)
                     {
-                        continue;
+                        string src = EnsureInside(instanceFull, rel);
+                        if (!File.Exists(src))
+                        {
+                            continue;
+                        }
+
+                        string dst = Path.Combine(backupFiles, rel.Replace('/', '\\'));
+                        Directory.CreateDirectory(Path.GetDirectoryName(dst) ?? backupFiles);
+                        File.Copy(src, dst, true);
+                        backedUp++;
                     }
 
-                    string dst = Path.Combine(backupFiles, rel.Replace('/', '\\'));
-                    Directory.CreateDirectory(Path.GetDirectoryName(dst) ?? backupFiles);
-                    File.Copy(src, dst, true);
-                    backedUp++;
-                }
-
-                if (backedUp > 0)
-                {
-                    AnsiConsole.MarkupLine("[green]备份[/] " + Markup.Escape(backupRoot) + "（" + backedUp + " 个文件）");
-                }
-                else
-                {
-                    AnsiConsole.MarkupLine("[grey]本次无需备份（无覆盖/删除）[/]");
-                }
-
-                int failAfter = GetTestFailAfter();
-                int written = 0;
-                foreach (string rel in plan.Writes)
-                {
-                    if (failAfter > 0 && written >= failAfter)
+                    if (backedUp > 0)
                     {
-                        throw new IOException("测试注入：写入 " + written + " 个后中断");
+                        AnsiConsole.MarkupLine("[green]备份[/] " + Markup.Escape(backupRoot) + "（" + backedUp + " 个文件）");
+                    }
+                    else
+                    {
+                        AnsiConsole.MarkupLine("[grey]本次无需备份（无覆盖/删除）[/]");
                     }
 
-                    string dest = EnsureInside(instanceFull, rel);
-                    Directory.CreateDirectory(Path.GetDirectoryName(dest) ?? instanceFull);
-                    using (var input = plan.PackFiles[rel].Open())
-                    using (var output = File.Create(dest))
+                    int failAfter = GetTestFailAfter();
+                    if (TestHookEnabled("RSTC_TEST_FAIL_WRITE_AFTER"))
                     {
-                        input.CopyTo(output);
+                        failAfter = GetTestInt("RSTC_TEST_FAIL_WRITE_AFTER");
                     }
 
-                    written++;
-                }
-
-                foreach (string rel in plan.Deletes)
-                {
-                    string dest = EnsureInside(instanceFull, rel);
-                    if (File.Exists(dest))
+                    int written = 0;
+                    mutated = true;
+                    foreach (string rel in plan.Writes)
                     {
-                        File.Delete(dest);
+                        if (failAfter > 0 && written >= failAfter)
+                        {
+                            throw new IOException((GetTestFailAfter() > 0 ? "测试注入：" : "测试钩子：") + "写入 " + written + " 个后中断");
+                        }
+
+                        string dest = EnsureInside(instanceFull, rel);
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest) ?? instanceFull);
+                        using (var input = plan.PackFiles[rel].Open())
+                        using (var output = File.Create(dest))
+                        {
+                            input.CopyTo(output);
+                        }
+
+                        written++;
                     }
-                }
 
-                if (GetTestFailAfterDeletes() > 0)
-                {
-                    throw new IOException("测试注入：删除阶段后中断");
-                }
+                    foreach (string rel in plan.Deletes)
+                    {
+                        string dest = EnsureInside(instanceFull, rel);
+                        if (File.Exists(dest))
+                        {
+                            File.Delete(dest);
+                        }
+                    }
 
-                File.WriteAllText(Path.Combine(instanceFull, "modrinth.index.json"), plan.IndexJson, new UTF8Encoding(false));
-                File.WriteAllText(Path.Combine(instanceFull, "RSTC_version.txt"), plan.Tag, new UTF8Encoding(false));
+                    if (GetTestFailAfterDeletes() > 0 || (TestHookEnabled("RSTC_TEST_FAIL_AFTER_DELETES") && GetTestInt("RSTC_TEST_FAIL_AFTER_DELETES") > 0))
+                    {
+                        throw new IOException("测试注入：删除阶段后中断");
+                    }
 
-                // 修复 PCL2 首次启动写入的大写语言码（如 zh_CN → zh_cn），26.3 只认小写
-                NormalizeLanguage(instanceFull);
+                    File.WriteAllText(Path.Combine(instanceFull, "modrinth.index.json"), plan.IndexJson, new UTF8Encoding(false));
+                    File.WriteAllText(Path.Combine(instanceFull, "RSTC_version.txt"), plan.Tag, new UTF8Encoding(false));
 
-                journal["status"] = "done";
-                journal["finishedAt"] = DateTime.Now.ToString("o");
-                File.WriteAllText(journalPath, journal.ToJsonString(), new UTF8Encoding(false));
+                    // 修复 PCL2 首次启动写入的大写语言码（如 zh_CN → zh_cn），26.3 只认小写
+                    NormalizeLanguage(instanceFull);
 
-                int missing = plan.Writes.Count(rel => !File.Exists(EnsureInside(instanceFull, rel)));
-                int notDeleted = plan.Deletes.Count(rel => File.Exists(EnsureInside(instanceFull, rel)));
-                int mods = Directory.Exists(Path.Combine(instanceFull, "mods"))
-                    ? Directory.EnumerateFiles(Path.Combine(instanceFull, "mods"), "*.jar").Count()
-                    : 0;
+                    int missing = plan.Writes.Count(rel => !File.Exists(EnsureInside(instanceFull, rel)))
+                                  + generatedFiles.Count(rel => !File.Exists(EnsureInside(instanceFull, rel)));
+                    int notDeleted = plan.Deletes.Count(rel => File.Exists(EnsureInside(instanceFull, rel)));
+                    if (TestHookEnabled("RSTC_TEST_VERIFY_FAIL") && GetTestInt("RSTC_TEST_VERIFY_FAIL") > 0)
+                    {
+                        missing = Math.Max(missing, GetTestInt("RSTC_TEST_VERIFY_FAIL"));
+                    }
 
-                var verifyRows = new List<(string, string)>
-                {
-                    ("写入缺失", missing.ToString()),
-                    ("删除残留", notDeleted.ToString()),
-                    ("mods/*.jar", mods.ToString())
-                };
-                if (backedUp > 0)
-                {
-                    verifyRows.Add(("备份文件", backedUp + " 个"));
-                    verifyRows.Add(("备份目录", Markup.Escape(Ui.Fit(backupRoot, Ui.W - 16))));
-                }
+                    int mods = Directory.Exists(Path.Combine(instanceFull, "mods"))
+                        ? Directory.EnumerateFiles(Path.Combine(instanceFull, "mods"), "*.jar").Count()
+                        : 0;
 
-                Ui.Card("写入校验", verifyRows.ToArray());
+                    var verifyRows = new List<(string, string)>
+                    {
+                        ("写入缺失", missing.ToString()),
+                        ("删除残留", notDeleted.ToString()),
+                        ("mods/*.jar", mods.ToString())
+                    };
+                    if (backedUp > 0)
+                    {
+                        verifyRows.Add(("备份文件", backedUp + " 个"));
+                        verifyRows.Add(("备份目录", Markup.Escape(Ui.Fit(backupRoot, Ui.W - 16))));
+                    }
 
-                if (missing == 0 && notDeleted == 0)
-                {
+                    Ui.Card("写入校验", verifyRows.ToArray());
+
+                    if (missing != 0 || notDeleted != 0)
+                    {
+                        Console.Error.WriteLine("PACK_VERIFY=FAIL");
+                        throw new ApplyVerifyFailedException("写入校验失败（写入缺失 " + missing + "，删除残留 " + notDeleted + "）");
+                    }
+
+                    // 只有写入与校验都通过后，journal 才是 done。
+                    journal["status"] = "done";
+                    journal["finishedAt"] = DateTime.Now.ToString("o");
+                    File.WriteAllText(journalPath, journal.ToJsonString(), new UTF8Encoding(false));
+
                     TrimBackups(gameDir);
+                    AnsiConsole.MarkupLine("[green]PACK_APPLY=PASS[/]");
+                    return 0;
                 }
-
-                if (missing != 0 || notDeleted != 0)
+                catch (Exception ex)
                 {
-                    Console.Error.WriteLine("PACK_VERIFY=FAIL");
-                    return 8;
-                }
+                    string detail = ex is ApplyVerifyFailedException
+                        ? ex.Message
+                        : ex.GetType().Name + ": " + ex.Message;
+                    Console.Error.WriteLine("应用失败: " + detail);
 
-                AnsiConsole.MarkupLine("[green]PACK_APPLY=PASS[/]");
-                return 0;
+                    if (IsLegacyCrashSimulation())
+                    {
+                        // 旧的 STAGE0 故障注入代表“进程突然中断”：不自动回滚，保留 writing journal 给历史脚本验证手动回滚。
+                        return 7;
+                    }
+
+                    if (!mutated)
+                    {
+                        MarkJournalAbandoned(journalPath, journal);
+                        AnsiConsole.MarkupLine("[green]未改动实例文件[/] 失败发生在写入之前，无需回滚");
+                        return ex is ApplyVerifyFailedException ? 8 : 7;
+                    }
+
+                    Console.Error.WriteLine("更新失败，正在自动回滚到更新前状态…");
+                    int rollback = RollbackCore(gameDir, instanceName, true);
+                    if (rollback == 0)
+                    {
+                        AnsiConsole.MarkupLine("[green]已自动回滚到更新前状态[/]");
+                        return ex is ApplyVerifyFailedException ? 8 : 7;
+                    }
+
+                    Console.Error.WriteLine("自动回滚未完全成功。请勿启动该实例；journal 已标记 failed，备份保留在: " + backupRoot);
+                    return 7;
+                }
             }
         }
 
         // ==================== 回滚 ====================
 
         public static int Rollback(string gameDir, string instanceName)
+        {
+            return RollbackCore(gameDir, instanceName, false);
+        }
+
+        private static int RollbackCore(string gameDir, string instanceName, bool automatic)
         {
             if (!IsSafeInstanceName(instanceName))
             {
@@ -553,12 +625,13 @@ namespace RstcUpdater
 
             if (missingBackups.Count > 0)
             {
-                Console.Error.WriteLine("备份缺失，拒绝回滚（journal 保持 " + status + "，可人工恢复）:");
+                Console.Error.WriteLine("备份缺失，拒绝回滚（journal 标记 failed，可人工恢复）:");
                 foreach (string m in missingBackups.Take(20))
                 {
                     Console.Error.WriteLine("  " + m);
                 }
 
+                MarkRollbackFailed(journalPath, journal, "备份缺失: " + string.Join("; ", missingBackups.Take(5)));
                 return 7;
             }
 
@@ -589,13 +662,52 @@ namespace RstcUpdater
                 journal["rolledBackAt"] = DateTime.Now.ToString("o");
                 File.WriteAllText(journalPath, journal.ToJsonString(), new UTF8Encoding(false));
 
-                AnsiConsole.MarkupLine("[green]ROLLBACK=PASS[/] 恢复 " + restored + " 个文件，删除新建 " + removed + " 个");
+                if (automatic)
+                {
+                    AnsiConsole.MarkupLine("[green]回滚完成[/] 恢复 " + restored + " 个旧文件，删除新建 " + removed + " 个文件");
+                }
+                else
+                {
+                    AnsiConsole.MarkupLine("[green]ROLLBACK=PASS[/] 恢复 " + restored + " 个文件，删除新建 " + removed + " 个");
+                }
+
                 return 0;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine("回滚失败（journal 未标记 rolledback）: " + ex.GetType().Name + ": " + ex.Message);
+                Console.Error.WriteLine("回滚失败（journal 标记 failed，未标记 rolledback）: " + ex.GetType().Name + ": " + ex.Message);
+                MarkRollbackFailed(journalPath, journal, ex.GetType().Name + ": " + ex.Message);
                 return 7;
+            }
+        }
+
+        private static void MarkRollbackFailed(string journalPath, JsonObject journal, string reason)
+        {
+            try
+            {
+                journal["status"] = "failed";
+                journal["rollbackFailedAt"] = DateTime.Now.ToString("o");
+                journal["rollbackError"] = reason;
+                File.WriteAllText(journalPath, journal.ToJsonString(), new UTF8Encoding(false));
+                Console.Error.WriteLine("journal 已标记 failed；备份清单保留，未标记 rolledback。");
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("（journal 状态未能写入: " + ex.Message + "；原 journal 仍保留）");
+            }
+        }
+
+        private static void MarkJournalAbandoned(string journalPath, JsonObject journal)
+        {
+            try
+            {
+                journal["status"] = "rolledback";
+                journal["rolledBackAt"] = DateTime.Now.ToString("o");
+                journal["rollbackReason"] = "失败发生在写入之前，实例文件未被改动";
+                File.WriteAllText(journalPath, journal.ToJsonString(), new UTF8Encoding(false));
+            }
+            catch (Exception)
+            {
             }
         }
 
@@ -824,6 +936,26 @@ namespace RstcUpdater
             return string.Equals(Environment.GetEnvironmentVariable("RSTC_STAGE0_FAIL_AFTER_DELETES"), "1", StringComparison.Ordinal) ? 1 : 0;
         }
 
+        /// <summary>旧 STAGE0 注入模拟进程突然中断（不会有机会自动回滚）；新钩子模拟可捕获的失败，验证自动回滚。</summary>
+        private static bool IsLegacyCrashSimulation()
+        {
+            return GetTestFailAfter() > 0 || GetTestFailAfterDeletes() > 0;
+        }
+
+        private static bool TestHookEnabled(string variable)
+        {
+            return string.Equals(Environment.GetEnvironmentVariable("RSTC_TEST_HOOKS"), "1", StringComparison.Ordinal)
+                   && Environment.GetEnvironmentVariable(variable) != null;
+        }
+
+        private static int GetTestInt(string variable)
+        {
+            return int.TryParse(Environment.GetEnvironmentVariable(variable), out int n) ? n : 0;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex PackBackupName =
+            new System.Text.RegularExpressions.Regex(@"^\d{8}_\d{6}_\d{3}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
         private static string ToHex(byte[] bytes)
         {
             var sb = new StringBuilder(bytes.Length * 2);
@@ -844,7 +976,12 @@ namespace RstcUpdater
             }
 
             var protectedBackups = GetProtectedBackups(gameDir);
-            var dirs = Directory.GetDirectories(root).OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase).ToList();
+            // 只修剪本程序整包更新自己的时间戳备份（yyyyMMdd_HHmmss_fff）。
+            // migrate_*（迁移备份）与任何其他目录完全不参与计数，也绝不删除。
+            var dirs = Directory.GetDirectories(root)
+                .Where(d => PackBackupName.IsMatch(Path.GetFileName(d)))
+                .OrderByDescending(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)
+                .ToList();
             int kept = 0;
             foreach (string dir in dirs)
             {
@@ -930,6 +1067,13 @@ namespace RstcUpdater
             public string ServersMode = "keep";
             public bool DryRun;
             public string Tag;
+        }
+
+        private sealed class ApplyVerifyFailedException : Exception
+        {
+            public ApplyVerifyFailedException(string message) : base(message)
+            {
+            }
         }
     }
 }
