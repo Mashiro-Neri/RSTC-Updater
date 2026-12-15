@@ -25,6 +25,8 @@ internal static class Program
             RollbackFailureReported();
             CopyFailureOnReadOnlyTargetIsRolledBack();
             RootLooksLikeInstance();
+            ClientRootWithMinecraftFolder();
+            ParentFolderWithSeveralClientRoots();
             JunctionIsNotFollowed();
         }
         catch (Exception ex)
@@ -233,6 +235,57 @@ internal static class Program
             string.Join(",", resolved.Select(s => s.Name + "|" + s.Dir)));
         var single = Migration.ResolveSources(Path.Combine(game, "versions", "S"), game);
         Check("W1 直接指向实例目录仍可解析且为内部来源", single.Count == 1 && !single[0].IsExternal);
+    }
+
+    // 5.5.1：真实旧客户端目录是“客户端根\\.minecraft\\versions\\实例”，根目录本身没有 versions。
+    private static void ClientRootWithMinecraftFolder()
+    {
+        string game = NewGame("nested-target");
+        string client = Path.Combine(_root, "红石镇客户端26.3");
+        string mc = Path.Combine(client, ".minecraft");
+        string instance = Path.Combine(mc, "versions", "红石镇客户端");
+        Write(Path.Combine(instance, "saves", "w", "level.dat"), "OLD");
+        Write(Path.Combine(instance, "options.txt"), "lang:zh_cn\n");
+        Write(Path.Combine(mc, "versions", "26.3", "26.3.json"), "{}");
+        Write(Path.Combine(mc, "versions", "fabric-loader-0.20.1-26.3", "fabric.mod.json"), "{}");
+
+        var fromClient = Migration.ResolveSources(client, game);
+        Check("N1 选含 .minecraft 的客户端根能找到旧实例",
+            fromClient.Count == 1 && fromClient[0].Name == "红石镇客户端" &&
+            string.Equals(fromClient[0].Dir, instance, StringComparison.OrdinalIgnoreCase),
+            string.Join(",", fromClient.Select(s => s.Name + "|" + s.Dir)));
+        Check("N1 客户端根来源标为外部", fromClient.Count == 1 && fromClient[0].IsExternal);
+
+        var fromMc = Migration.ResolveSources(mc, game);
+        Check("N1 直接选 .minecraft 仍能解析", fromMc.Count == 1 && string.Equals(fromMc[0].Dir, instance, StringComparison.OrdinalIgnoreCase));
+        var fromVersions = Migration.ResolveSources(Path.Combine(mc, "versions"), game);
+        Check("N1 直接选 versions 仍能解析", fromVersions.Count == 1 && string.Equals(fromVersions[0].Dir, instance, StringComparison.OrdinalIgnoreCase));
+        var fromInstance = Migration.ResolveSources(instance, game);
+        Check("N1 直接选实例目录仍能解析", fromInstance.Count == 1 && string.Equals(fromInstance[0].Dir, instance, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // 5.5.1：选到装着多个客户端的上一级，应列出每个客户端里的真实实例，不只碰运气取第一个像实例的目录。
+    private static void ParentFolderWithSeveralClientRoots()
+    {
+        string game = NewGame("family-target");
+        string family = Path.Combine(_root, "红石镇客户端");
+        string nestedA = Path.Combine(family, "红石镇客户端26.3", ".minecraft", "versions", "红石镇客户端");
+        Write(Path.Combine(nestedA, "saves", "w", "level.dat"), "A");
+        string rootB = Path.Combine(family, "红石镇客户端1.21.10");
+        Write(Path.Combine(rootB, "versions", "旧版", "saves", "w", "level.dat"), "B");
+        string nestedC = Path.Combine(family, "红石镇1.20.1定制客户端", ".minecraft", "versions", "RIAFst");
+        Write(Path.Combine(nestedC, "mods", "a.jar"), "C");
+        // .minecraft 根自己也有 options/mods/saves，但有 versions 实例时不能把它本身当来源。
+        Write(Path.Combine(family, "红石镇1.20.1定制客户端", ".minecraft", "mods", "stale.jar"), "ROOT");
+
+        var all = Migration.ResolveSources(family, game);
+        var dirs = all.Select(s => s.Dir.ToLowerInvariant()).ToList();
+        Check("N2 上级目录能解析到所有客户端根下的实例",
+            dirs.Contains(nestedA.ToLowerInvariant()) && dirs.Contains(nestedC.ToLowerInvariant()) &&
+            all.Any(s => s.Name == "旧版" && s.Dir.StartsWith(rootB, StringComparison.OrdinalIgnoreCase)),
+            string.Join(" | ", all.Select(s => s.Name + "|" + s.Dir)));
+        Check("N2 结果去重", dirs.Count == dirs.Distinct().Count());
+        Check("N2 有 versions 实例时不把 .minecraft 根当作另一个实例", !all.Any(s => s.Name == ".minecraft"));
     }
 
     // W4：来源里的联接/符号链接不得跟随（会把外部文件复制进来或成环）。

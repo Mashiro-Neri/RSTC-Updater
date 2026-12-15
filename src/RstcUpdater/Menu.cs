@@ -1845,38 +1845,38 @@ namespace RstcUpdater
             labels.Add(manualLabel);
             labels.Add("返回菜单");
 
-            string picked = SelectPrompt("选择要迁移的旧实例:", labels);
-            if (picked == null || picked == "返回菜单")
+            MigrationSource source = null;
+            while (source == null)
             {
-                return;
-            }
+                string picked = SelectPrompt("选择要迁移的旧实例:", labels);
+                if (picked == null || picked == "返回菜单")
+                {
+                    return;
+                }
 
-            MigrationSource source;
-            if (picked == browseLabel)
-            {
-                string folder = NativePicker.PickFolder(gameDir);
-                source = ChooseSourceFromPath(folder, targetDir, gameDir);
-            }
-            else if (picked == manualLabel)
-            {
-                string path = TextPromptInput("输入旧 .minecraft 或实例目录（b 返回）:", null, false);
-                source = ChooseSourceFromPath(path, targetDir, gameDir);
-            }
-            else
-            {
-                int pickedIndex = labels.IndexOf(picked);
-                source = pickedIndex >= 0 && pickedIndex < candidates.Count ? candidates[pickedIndex] : null;
-            }
+                if (picked == browseLabel)
+                {
+                    string folder = NativePicker.PickFolder(gameDir);
+                    source = ChooseSourceFromPath(folder, targetDir, gameDir);
+                }
+                else if (picked == manualLabel)
+                {
+                    string path = TextPromptInput("输入旧实例或客户端文件夹（含 .minecraft；b 返回）:", null, false);
+                    source = ChooseSourceFromPath(path, targetDir, gameDir);
+                }
+                else
+                {
+                    int pickedIndex = labels.IndexOf(picked);
+                    source = pickedIndex >= 0 && pickedIndex < candidates.Count ? candidates[pickedIndex] : null;
+                }
 
-            if (source == null)
-            {
-                return;
-            }
+                if (source != null && SamePath(source.Dir, targetDir))
+                {
+                    Ui.Note("来源与目标实例相同，请选择其他实例。", true);
+                    source = null;
+                }
 
-            if (SamePath(source.Dir, targetDir))
-            {
-                Ui.Note("来源与目标实例相同，已取消。", true);
-                return;
+                // 路径无效、只有目标自身或取消浏览时停在本步骤重新选择，不再整段退回主菜单重来。
             }
 
             config.LastMigrateSource = source.Dir;
@@ -2094,7 +2094,7 @@ namespace RstcUpdater
             var resolved = Migration.ResolveSources(path, gameDir);
             if (resolved.Count == 0)
             {
-                Ui.Note("该路径下没有找到可迁移实例（需包含 options.txt、mods 或 saves）。", true);
+                Ui.Note("该路径下没有找到可迁移实例。请选择客户端文件夹（含 .minecraft）、.minecraft、versions 或实例目录。", true);
                 return null;
             }
 
@@ -2110,9 +2110,47 @@ namespace RstcUpdater
                 return resolved[0];
             }
 
+            // 选了上一级目录时，先把范围缩小到具体客户端，避免一屏列出几十个历史实例。
+            var groups = resolved
+                .GroupBy(s => (s.Root ?? "").TrimEnd('\\', '/'), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (groups.Count > 1)
+            {
+                var rootLabels = groups.Select(g => ClientRootName(g.Key)).ToList();
+                bool duplicated = rootLabels.Distinct(StringComparer.OrdinalIgnoreCase).Count() != rootLabels.Count;
+                if (duplicated)
+                {
+                    rootLabels = groups.Select(g => ClientRootName(g.Key) + " — " + g.Key).ToList();
+                }
+
+                string rootPick = SelectPrompt("该目录下有多个客户端，选择要迁移的客户端:", rootLabels);
+                if (rootPick == null)
+                {
+                    return null;
+                }
+
+                resolved = groups[rootLabels.IndexOf(rootPick)].ToList();
+                if (resolved.Count == 1)
+                {
+                    return resolved[0];
+                }
+            }
+
             var labels = resolved.Select(s => (s.IsExternal ? "外部: " : "") + s.Name + " — " + s.Dir).ToList();
             string picked = SelectPrompt("该目录下有多个实例，选择来源:", labels);
             return picked == null ? null : resolved[labels.IndexOf(picked)];
+        }
+
+        private static string ClientRootName(string root)
+        {
+            string trimmed = (root ?? "").TrimEnd('\\', '/');
+            if (string.Equals(Path.GetFileName(trimmed), ".minecraft", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = Path.GetDirectoryName(trimmed) ?? trimmed;
+            }
+
+            string name = Path.GetFileName(trimmed);
+            return string.IsNullOrEmpty(name) ? trimmed : name;
         }
 
         private static bool CheckFreeSpace(string targetDir, long bytes)

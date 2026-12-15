@@ -154,9 +154,11 @@ namespace RstcUpdater
         }
 
         /// <summary>
-        /// 把用户选择的路径解析成来源列表：.minecraft 根、versions 目录或实例目录都可。
+        /// 把用户选择的路径解析成来源列表：客户端根目录（含 .minecraft）、.minecraft、versions 目录、
+        /// 实例目录，或装着多个客户端的上一级目录都可。
         /// gameDir 是当前游戏目录（用于判断是否外部来源）；可空。
         /// 目录里存在 versions 且其中含实例时，优先枚举 versions，不再把该目录本身当作实例。
+        /// 客户端根目录下的 .minecraft 是实际游戏目录（旧版启动器/整合包常见的布局）。
         /// </summary>
         public static List<MigrationSource> ResolveSources(string path, string gameDir = null)
         {
@@ -167,37 +169,104 @@ namespace RstcUpdater
             }
 
             string full = NormalizeDir(path);
-            string versions = Path.Combine(full, "versions");
+            CollectSources(full, gameDir, result, 0);
+
+            // 去重（同一实例可能被多条路径扫到），排序后返回。
+            var unique = new List<MigrationSource>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (MigrationSource item in result)
+            {
+                if (seen.Add(NormalizeDir(item.Dir)))
+                {
+                    unique.Add(item);
+                }
+            }
+
+            unique.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+            return unique;
+        }
+
+        /// <summary>
+        /// 递归收集来源。层级有限：客户端根 → .minecraft → 实例；或上一级目录 → 客户端根 → 实例。
+        /// </summary>
+        private static void CollectSources(string dir, string gameDir, List<MigrationSource> result, int depth)
+        {
+            if (depth > 3 || string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+            {
+                return;
+            }
+
+            int before = result.Count;
+            string versions = Path.Combine(dir, "versions");
             if (Directory.Exists(versions))
             {
-                foreach (string dir in Directory.GetDirectories(versions))
+                // 游戏目录：只枚举 versions 下的实例，不把整个 .minecraft 当作实例。
+                foreach (string instance in SafeDirectories(versions))
                 {
-                    if (!IsReparsePoint(dir) && LooksLikeInstance(dir))
+                    if (!IsReparsePoint(instance) && LooksLikeInstance(instance))
                     {
-                        result.Add(CreateSource(gameDir, full, dir));
+                        result.Add(CreateSource(gameDir, dir, instance));
                     }
+                }
+
+                if (result.Count == before && LooksLikeInstance(dir))
+                {
+                    result.Add(CreateSource(gameDir, dir, dir));
+                }
+
+                return;
+            }
+
+            // 客户端根目录（例如“红石镇客户端26.3”/“红石镇客户端26.3\”内层）：实际游戏目录在 .minecraft。
+            string nested = Path.Combine(dir, ".minecraft");
+            if (!IsReparsePoint(nested) && Directory.Exists(nested))
+            {
+                CollectSources(nested, gameDir, result, depth + 1);
+                if (result.Count == before && LooksLikeInstance(dir))
+                {
+                    result.Add(CreateSource(gameDir, dir, dir));
+                }
+
+                return;
+            }
+
+            // 没有 versions / .minecraft：可能是 versions 目录、装着多个客户端或实例的文件夹，或实例目录本身。
+            foreach (string child in SafeDirectories(dir))
+            {
+                if (IsReparsePoint(child))
+                {
+                    continue;
+                }
+
+                bool clientRoot = Directory.Exists(Path.Combine(child, ".minecraft")) ||
+                                  Directory.Exists(Path.Combine(child, "versions"));
+                if (clientRoot)
+                {
+                    CollectSources(child, gameDir, result, depth + 1);
+                }
+                else if (LooksLikeInstance(child))
+                {
+                    result.Add(CreateSource(gameDir, dir, child));
                 }
             }
 
-            if (result.Count == 0 && !Directory.Exists(versions))
+            if (result.Count == before && LooksLikeInstance(dir))
             {
-                // 没有 versions 子目录：可能直接选了 versions 目录，或含多个实例的文件夹。
-                foreach (string dir in Directory.GetDirectories(full))
-                {
-                    if (!IsReparsePoint(dir) && LooksLikeInstance(dir))
-                    {
-                        result.Add(CreateSource(gameDir, full, dir));
-                    }
-                }
+                result.Add(CreateSource(gameDir, dir, dir));
             }
+        }
 
-            if (result.Count == 0 && LooksLikeInstance(full))
+        private static string[] SafeDirectories(string dir)
+        {
+            try
             {
-                result.Add(CreateSource(gameDir, full, full));
+                return Directory.GetDirectories(dir);
             }
-
-            result.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
-            return result;
+            catch (Exception)
+            {
+                // 读不到的目录由随后的扫描错误提示处理；这里不能让选路径直接崩溃。
+                return new string[0];
+            }
         }
 
         private static MigrationSource CreateSource(string gameDir, string scannedRoot, string instanceDir)

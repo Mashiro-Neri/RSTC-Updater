@@ -987,7 +987,7 @@ namespace RstcUpdater
                 var resolved = Migration.ResolveSources(fromPath, gameDir);
                 if (resolved.Count == 0)
                 {
-                    Console.Error.WriteLine("在 " + fromPath + " 下没有找到可迁移实例（需包含 options.txt、mods 或 saves）。");
+                    Console.Error.WriteLine("在 " + fromPath + " 下没有找到可迁移实例。请选择客户端文件夹（含 .minecraft）、.minecraft、versions 或实例目录。");
                     return 2;
                 }
 
