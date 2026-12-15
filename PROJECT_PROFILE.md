@@ -13,19 +13,20 @@
 | 用途 | 命令 | 最近验证 |
 |---|---|---|
 | install | `dotnet restore src/RstcUpdater/RstcUpdater.csproj` | 2026-11-11 通过 |
-| build | `dotnet build src/RstcUpdater/RstcUpdater.csproj -c Release` | 2026-12-15 5.5.0 通过（0 警告 0 错误，ProductVersion `5.5.0+ccd4301…`） |
+| build | `dotnet build src/RstcUpdater/RstcUpdater.csproj -c Release` | 2026-12-15 5.5.1 通过（0 警告 0 错误，ProductVersion `5.5.1+015b294…`） |
 | verify | 见 `delivery.config.json` 的 `verify` | 2026-11-11 exit 0 |
-| test | `pwsh -File scripts/v1/smoke.ps1 -GameDir <有 26.3 的临时目录>` | 2026-12-15 5.5.0 **32/32 PASS**（安装/更新/迁移/自更新检查/状态；`evidence/v1/smoke/ccd4301…/`） |
-| test-menu | `pwsh -File scripts/v1/menu-smoke.ps1 -GameDir <同上>` | 2026-12-15 5.5.0 **12/12 PASS**（`--menu-script` 驱动真实菜单：安装/检查/迁移/自更新/退出 + 缺/空/耗尽脚本 exit 2） |
-| test-language | `pwsh -File scripts/v1/language-smoke.ps1 -GameDir <已有 26.3 的临时目录>` | 2026-12-15 5.5.0 **12/12 PASS**（clientVersion/saves 补丁、备份与幂等） |
-| test-harness | 先构建 Release，再 `dotnet run --project scripts/v1/migration-harness/RstcMigrationHarness.csproj -c Release`；`dotnet run --project scripts/v1/state-harness -c Release -- <Release exe>`；`pwsh -File scripts/v1/pack-harness.ps1` | 2026-12-15 5.5.0：包事务 55 项 PASS / `PACK_HARNESS=PASS`；迁移 25 个 `[OK]` / `MIGRATION_HARNESS=PASS`；状态 16 项 PASS / `STATE_HARNESS=PASS`（`evidence/v1/{pack,migration,state}-harness/ccd4301…/`）；旧 stage-0 pack spike 47/47 PASS |
+| test | `pwsh -File scripts/v1/smoke.ps1 -GameDir <有 26.3 的临时目录>` | 2026-12-15 5.5.1 **32/32 PASS**（安装/更新/迁移/自更新检查/状态；`evidence/v1/smoke/015b294…/`） |
+| test-menu | `pwsh -File scripts/v1/menu-smoke.ps1 -GameDir <同上>` | 2026-12-15 5.5.1 **12/12 PASS**（`--menu-script` 驱动真实菜单：安装/检查/迁移/自更新/退出 + 缺/空/耗尽脚本 exit 2） |
+| test-language | `pwsh -File scripts/v1/language-smoke.ps1 -GameDir <已有 26.3 的临时目录>` | 2026-12-15 5.5.1 **12/12 PASS**（clientVersion/saves 补丁、备份与幂等） |
+| test-migration-menu | `pwsh -File scripts/v1/migration-menu-smoke.ps1` | 2026-12-15 5.5.1 **8/8 PASS**（TUI 输入不存在目录后原地重试 → 旧客户端根 → 迁移；`evidence/v1/migration-menu-smoke/015b294…/`） |
+| test-harness | 先构建 Release，再 `dotnet run --project scripts/v1/migration-harness/RstcMigrationHarness.csproj -c Release`；`dotnet run --project scripts/v1/state-harness -c Release -- <Release exe>`；`pwsh -File scripts/v1/pack-harness.ps1` | 2026-12-15 5.5.1：包事务 55 项 PASS / `PACK_HARNESS=PASS`；迁移 33 个 `[OK]` / `MIGRATION_HARNESS=PASS`；状态 16 项 PASS / `STATE_HARNESS=PASS`（`evidence/v1/{pack,migration,state}-harness/015b294…/`）；旧 stage-0 pack spike 47/47 PASS |
 | smoke | `RstcUpdater.exe --status [游戏目录]` | 2026-11-12 非交互状态面板 exit 0 |
 | install-test | `RstcUpdater.exe --install <空目录> [--reuse]` | 2026-11-11 L2 通过：cold 2:20/588.9 MiB，warm 3.6 s/0 MiB |
 | a1b | PCL2/HMCL 启动 `RSTC-0-2-A2/A1/B` | 2026-11-12 用户实测 **6/6 全部启动**（7 mods 加载，无异常），证据 `evidence/acceptance/20261112_193644/a1b/` |
 | v1-install | `RstcUpdater.exe --install-v1 <游戏目录> [--instance <名>] [--zip <本地包>]` | 2026-11-12 夹具包成功；Release 路径在 6.0 前正确拦截 5.5（exit 5，不建实例） |
 | v1-update | `RstcUpdater.exe --update-v1 <游戏目录> --instance <名> [--zip <本地包>] [--dry-run]` | 2026-11-12 计划预览/实际更新/越界 zip exit 7 均通过 |
-| v1-migrate | `RstcUpdater.exe --migrate-v1 <游戏目录> (--from <源实例> \| --from-path <外部来源>) --to <目标实例> [--categories ...] [--mode abort\|skip\|backup]` | 2026-12-15 5.5.0：外部来源、预览、冲突三策略、report.json；校验失败/只读/取消回滚并如实报告，联接拒绝，类别白名单；完整重跑 exit 0 幂等，早期拒绝也写 report.json |
-| v1-self | `RstcUpdater.exe --check-self` | 2026-12-15 部署的 5.5.0 exit 0：当前 5.5.0 / 远端 v5.0.6 → 已是最新（远端较旧）；E1（5.0.4→5.0.5 真实替换）与 E2（强制失败回滚）PASS |
+| v1-migrate | `RstcUpdater.exe --migrate-v1 <游戏目录> (--from <源实例> \| --from-path <外部来源>) --to <目标实例> [--categories ...] [--mode abort\|skip\|backup]` | 2026-12-15 5.5.1：外部来源、预览、冲突三策略、report.json；校验失败/只读/取消回滚并如实报告，联接拒绝，类别白名单；完整重跑 exit 0 幂等，早期拒绝也写 report.json；`--from-path` 支持旧客户端根目录（含嵌套 `.minecraft`）与多客户端上级目录，真实只读目录 `--categories settings` exit 0 |
+| v1-self | `RstcUpdater.exe --check-self` | 2026-12-15 部署的 5.5.1 exit 0：当前 5.5.1 / 远端 v5.0.6 → 已是最新（远端较旧）；E1（5.0.4→5.0.5 真实替换）与 E2（强制失败回滚）PASS |
 | provision | `RstcUpdater.exe --provision <游戏目录> [--reuse] [--mod-src <mods>]` | 2026-11-11：A2/A1/B 结构 + 隔离配置保留实测通过 |
 | pack | `RstcUpdater.exe --pack <游戏目录> --zip <包> --instance <名> [--update] [--dry-run]` | 2026-11-11：0-5 **47 条**断言通过（含 H5/M3 回归） |
 | fetch-pack | `RstcUpdater.exe --fetch-pack <游戏目录> --release-json <json> --instance <名>` | 2026-11-11：真实 5.5 包下载+sha256+422 文件内容校验通过 |

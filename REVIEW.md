@@ -490,3 +490,48 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - 本版未重跑在线全量安装（依赖网络下载 26.3 与 6.0.1）；验证使用离线夹具、真实 CLI 流程与对抗性 harness。既有真实全量安装证据见 `docs/交付说明.md` §3（5.0.4/5.0.6）。
 - reviewer-541 列出的可选体验项未在本轮改造：Beta 通道选择不持久化；部分向导子步骤的 `b`/Esc 返回主菜单而非上一级；`--status` 约 2 秒。
 - reviewer-541 对 5.5.0 修复稿（`ccd4301`）的二次复审在输出结论前上下文耗尽、未留下审查意见；因此本轮没有新的独立复审结论。修复由作者复核，并由 §31.3 的 pack / migration / state 对抗 harness、smoke、menu-smoke、language-smoke 与旧 stage-0 spike 覆盖；建议下一次独立审查优先覆盖 `ccd4301` 的 `PackApplier` 事务与 `Migration` 幂等改动。
+
+## 32. 5.5.1：旧客户端根目录识别与迁移向导保留现场（2026-12-15）
+
+### 32.1 问题与根因
+
+- 用户实测反馈（截图）：在「从旧实例迁移」里选「手动输入路径」，输入旧客户端根目录（如 `E:\其他文件\红石镇客户端\红石镇客户端26.3`）后提示「该路径下没有找到可迁移实例（需包含 options.txt、mods 或 saves）。」并退回主菜单。
+- 根因 1（路径解析）：`Migration.ResolveSources` 只识别直接给出的 `.minecraft`、`versions`、实例目录；旧客户端常见的「客户端根目录 → `.minecraft` → `versions` → 实例」布局中，客户端根目录本身既没有 `versions` 也没有 `options.txt`/`mods`/`saves`，于是返回 0 个来源。该缺陷自 5.3.0 重做后一直存在。
+- 根因 2（向导现场丢失）：`Menu.MigrateAction` 在 `ChooseSourceFromPath` 返回 `null`（路径无效、只有目标自身、浏览取消、多实例取消）时直接 `return` 回主菜单；用户输错或取消一次就得从目标实例开始重走。
+- 测试缺口（如实记录）：5.3.0–5.5.0 的 `migration-harness` 只覆盖 `.minecraft` 根、`versions` 根、实例目录和「含 versions 的根」，没有覆盖「客户端根目录下嵌套 `.minecraft`」；`menu-smoke.ps1` 的迁移成功路径只喂合法来源，没有覆盖解析失败后的重试。因此 5.5.0 的 25 项 harness、32/32 smoke、12/12 menu-smoke、12/12 language-smoke 全绿仍没有拦住这个真实路径缺陷。这不是环境问题，而是测试设计缺口。
+
+### 32.2 实现（提交 `015b294`）
+
+- **路径解析（`Migration.cs`）**：
+  - 新增有界递归 `CollectSources(dir, gameDir, result, depth)`（最大深度 3）：目录内有 `versions` 时只枚举其中通过 `LooksLikeInstance` 的实例（不把整 `.minecraft` 根另算一个实例）；否则若有嵌套 `.minecraft` 就先递归进去；再无则扫描子目录，子目录含 `.minecraft`/`versions` 视为客户端根并递归，否则像是实例的直接收集。`ResolveSources` 对结果按规范化路径去重、按名称排序。仍然跳过联接/符号链接，不读取其指向内容。
+  - 支持的输入形态：客户端根目录（内含 `.minecraft`）、`.minecraft`、`versions`、实例目录，以及装着多个客户端的上一级目录。
+- **向导重试（`Menu.cs`）**：
+  - `MigrateAction` 的来源选择包进 `while (source == null)`：无效路径、取消原生选择器、只有目标自身时显示说明并留在本步骤重新选择，不再退回主菜单；`b`/Esc/「返回菜单」仍按原设计取消。
+  - `ChooseSourceFromPath` 解析后先排除目标实例自身；多个客户端根时先按客户端选择（`ClientRootName`，重名才附完整路径），同一客户端有多个实例时再列实例 `名称 — 完整路径` 让用户选。
+  - 手动输入提示改为「输入旧实例或客户端文件夹（含 .minecraft；b 返回）:」；错误提示补充可接受的路径类型。未改 HUD 风格。
+- **版本与测试**：`RstcUpdater.csproj` 升至 5.5.1；`Program.cs` 帮助/版本描述同步；`migration-harness` 新增 N1（客户端根/`.minecraft`/`versions`/实例四形态、外部性标记）与 N2（上一级目录解析全部客户端根、去重、有 `versions` 时不把 `.minecraft` 根另计）共 8 条断言；新增 `scripts/v1/migration-menu-smoke.ps1`（合成临时夹具，用 `RSTC_MENU_SCRIPT` 驱动真实 TUI 菜单：进入迁移 → 选「手动输入路径」→ 输入不存在的目录 → 确认仍停在来源步骤 → 输入旧客户端根 → 选择客户端 → 迁移设置类别 → 校验结果与源未改动）。
+
+### 32.3 验证（Release 构建，提交 `015b294`）
+
+- `dotnet build src\RstcUpdater\RstcUpdater.csproj -c Release`：0 警告 0 错误；exe `ProductVersion=5.5.1+015b294061a41d9ae8ce6c088da67fe0be6d413a`，`FileVersion=5.5.1.0`，sha256 `C776E3333C9D91C2AEB883843C111A12926C81971318E23392155FE067D13047`。
+- 回归（证据目录 `evidence/v1/<suite>/015b294061a41d9ae8ce6c088da67fe0be6d413a/`）：
+  - 新增 `migration-menu-smoke.ps1`：8/8 PASS，`V1_MIGRATION_MENU_SMOKE=PASS`（`evidence/v1/migration-menu-smoke/015b294…/facts.txt`）。
+  - `migration-harness`：**33 个 `[OK]`**（原 25 + 新增 8），`MIGRATION_HARNESS=PASS`。
+  - `state-harness` 16 项 PASS；`pack-harness.ps1` 55 项 PASS（`PACK_HARNESS=PASS checks=55`）；旧 stage-0 pack spike 47/47 PASS（`evidence/stage0/pack-0-5/015b294…/`）。
+  - `smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：32/32 PASS；`menu-smoke.ps1`：12/12 PASS；`language-smoke.ps1`：12/12 PASS。
+- 真实只读目录复验（只读玩家目录，未写入）：`RstcUpdater.exe --migrate-v1 C:\Temp\rstc-probe551b\game --from-path "E:\其他文件\红石镇客户端\红石镇客户端26.3" --to T --categories settings --mode skip` → exit 0，输出「游戏设置与键位: 2 个文件 / 总计: 2 个文件 / 来源未改动 / MIGRATE=PASS」；证据 `evidence/v1/migration-sources/015b294…/real-client-root.txt`。这正是 5.5.0 报「该路径下没有找到可迁移实例」的那个客户端根目录。
+- 同目录 CLI 对「上一级目录含多个实例」仍按原安全约定 exit 4 并列出候选（`parent-folder.txt`）；交互菜单则会按客户端分组提供选择，不再直接失败。`--from-path` 的歧义拒绝是刻意保留，避免选错来源。
+
+### 32.4 产物、部署与收尾
+
+- `scripts/release/build-updater-zip.ps1 -OutDir evidence\release\5.5.1` → `evidence/release/5.5.1/RSTC-Updater-5.5.1.zip`：**1,972,672 B**，sha256 `C0CA69438C128E6F6C3BD3FE074074AD34839A3DE1651AC576802D19EB58783C`（同名 `.sha256.txt`）。
+- `validate-pack.ps1 -Kind updater`：`PACK_VALIDATE=PASS`（checks=3 failures=0；含 exe、16 DLL、无 `PCL/`；`evidence/release/5.5.1/validate.txt`）。
+- 部署到稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\`：19 个旧非 bat 文件备份至 `_bak-5.5.1`；从包覆盖 19 个非 bat 文件（包内 `启动.bat` 未采用，保留用户 `启动.bat` 与 `启动-直连加速.bat`），逐文件 sha256 比对 0 不一致、两个 bat 哈希未变；部署后 21 个顶层文件，exe `ProductVersion=5.5.1+015b294…`、sha256 `C776E333…13047`。
+- 部署后 `RstcUpdater.exe --check-self` exit 0：当前 5.5.1 / 远端 v5.0.6 → 已是最新版本（远端较旧，不触发降级）。
+- 文档同步：本文件、`docs/发布检查清单.md`（§J）、`docs/验收指引.md`、`docs/交付说明.md`、`PROJECT_PROFILE.md`。
+
+### 32.5 已知限制
+
+- 本次为缺陷修复，未重跑在线全量安装；`--check-self` 只走 GitHub Releases API。未建 tag / 未推 GitHub Release（沿用 5.0.7 起约定），`master` 含 5.5.1 代码与文档提交。
+- 路径解析只识别上述常见布局（含深度≤3 的父子与嵌套 `.minecraft`），不会去猜任意深度或注册表/启动器配置里的游戏目录；仍要求实例内有 `options.txt`、`mods`、`saves` 之一。找不到时现在会解释支持的路径并停留在来源选择步骤。
+- 5.5.1 没有新的独立审查结论；由作者复现、修复并用新增的 TUI 回归、扩展后的 migration harness 与真实只读目录 CLI 复验。
