@@ -13,16 +13,16 @@
 | 用途 | 命令 | 最近验证 |
 |---|---|---|
 | install | `dotnet restore src/RstcUpdater/RstcUpdater.csproj` | 2026-11-11 通过 |
-| build | `dotnet build src/RstcUpdater/RstcUpdater.csproj -c Release` | 2026-11-11 通过（0 警告 0 错误） |
+| build | `dotnet build src/RstcUpdater/RstcUpdater.csproj -c Release` | 2026-12-15 5.3.0 通过（0 警告 0 错误） |
 | verify | 见 `delivery.config.json` 的 `verify` | 2026-11-11 exit 0 |
-| test | `pwsh -File scripts/v1/smoke.ps1 -GameDir <有 26.3 的临时目录>` | 2026-12-14 **32/32 PASS**（安装/更新/迁移/自更新检查/状态） |
+| test | `pwsh -File scripts/v1/smoke.ps1 -GameDir <有 26.3 的临时目录>` | 2026-12-15 5.3.0 **32/32 PASS**（安装/更新/迁移/自更新检查/状态） |
 | test-menu | `pwsh -File scripts/v1/menu-smoke.ps1 -GameDir <同上>` | 2026-12-14 **12/12 PASS**（`--menu-script` 驱动真实菜单：安装/检查/迁移/自更新/退出 + 缺/空/耗尽脚本 exit 2） |
 | smoke | `RstcUpdater.exe --status [游戏目录]` | 2026-11-12 非交互状态面板 exit 0 |
 | install-test | `RstcUpdater.exe --install <空目录> [--reuse]` | 2026-11-11 L2 通过：cold 2:20/588.9 MiB，warm 3.6 s/0 MiB |
 | a1b | PCL2/HMCL 启动 `RSTC-0-2-A2/A1/B` | 2026-11-12 用户实测 **6/6 全部启动**（7 mods 加载，无异常），证据 `evidence/acceptance/20261112_193644/a1b/` |
 | v1-install | `RstcUpdater.exe --install-v1 <游戏目录> [--instance <名>] [--zip <本地包>]` | 2026-11-12 夹具包成功；Release 路径在 6.0 前正确拦截 5.5（exit 5，不建实例） |
 | v1-update | `RstcUpdater.exe --update-v1 <游戏目录> --instance <名> [--zip <本地包>] [--dry-run]` | 2026-11-12 计划预览/实际更新/越界 zip exit 7 均通过 |
-| v1-migrate | `RstcUpdater.exe --migrate-v1 <游戏目录> --from <源> --to <目标> [--categories ...] [--overwrite]` | 2026-11-12 默认拒绝覆盖/覆盖前备份/失败回滚通过 |
+| v1-migrate | `RstcUpdater.exe --migrate-v1 <游戏目录> (--from <源实例> \| --from-path <外部来源>) --to <目标实例> [--categories ...] [--mode abort\|skip\|backup]` | 2026-12-15 5.3.0 重做：外部来源、预览、冲突三策略、report.json、失败回滚通过 |
 | v1-self | `RstcUpdater.exe --check-self` | 2026-12-14 5.0.6 / 远端 v5.0.6；E1（5.0.4→5.0.5 真实替换）与 E2（强制失败回滚）PASS |
 | provision | `RstcUpdater.exe --provision <游戏目录> [--reuse] [--mod-src <mods>]` | 2026-11-11：A2/A1/B 结构 + 隔离配置保留实测通过 |
 | pack | `RstcUpdater.exe --pack <游戏目录> --zip <包> --instance <名> [--update] [--dry-run]` | 2026-11-11：0-5 **47 条**断言通过（含 H5/M3 回归） |

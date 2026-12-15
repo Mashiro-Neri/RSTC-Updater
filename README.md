@@ -18,7 +18,7 @@
 |---|---|
 | 安装到新目录 | 5 步向导：游戏目录 → 实例名 → 整合包来源 → 下载方式 → 确认；支持 Windows 原生文件夹/zip 选择器 |
 | 更新现有实例 | 拉取最新整合包并应用，保留存档/设置，可预览与 dry-run |
-| 从旧实例迁移 | 白名单迁移存档/截图/地图等；默认拒绝覆盖，覆盖前备份 |
+| 从旧实例迁移 | 4 步向导：目标实例 → 来源（同目录旧实例 / 外部 `.minecraft` 或实例目录 / 浏览文件夹 / 手动输入）→ 类别预览（文件数、体积、同名数；可全选或自定义）→ 冲突策略（覆盖前备份 / 跳过同名 / 停止）→ 字节进度 → 结果卡。源实例只读，失败或取消自动回滚，报告写入 `<游戏目录>\rstc-backup\migrate_<时间戳>\report.json` |
 | 检查更新器更新 | 检查并自更新（退出后自动替换、失败回滚） |
 | 检查关键文件 | 状态面板 + 26.3/Fabric/资源完整性检查 |
 | 回滚未完成更新 | 按 journal + 备份回滚，fail-closed |
@@ -48,7 +48,8 @@
 ```powershell
 RstcUpdater.exe --install-v1 <游戏目录> [--instance <实例名>] [--zip <本地包>] [--beta]
 RstcUpdater.exe --update-v1 <游戏目录> --instance <实例名> [--zip <本地包>] [--dry-run] [--force] [--beta]
-RstcUpdater.exe --migrate-v1 <游戏目录> --from <源实例> --to <目标实例> [--categories saves,screenshots,maps,dh,settings] [--overwrite]
+RstcUpdater.exe --migrate-v1 <游戏目录> --from <源实例> --to <目标实例> [--categories saves,screenshots,maps,dh,settings] [--mode abort|skip|backup]
+RstcUpdater.exe --migrate-v1 <游戏目录> --from-path <外部 .minecraft 或实例目录> --to <目标实例> [--categories ...] [--mode abort|skip|backup]
 RstcUpdater.exe --check-self          # 检查更新器自身更新
 RstcUpdater.exe --status [游戏目录]   # 状态面板 + 关键文件检查（非交互）
 RstcUpdater.exe --rollback <游戏目录> --instance <实例名>

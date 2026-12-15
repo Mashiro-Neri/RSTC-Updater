@@ -370,4 +370,12 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - 预览表的「同名」按存在计数；`Abort` 运行时才按内容区分（全相同则不拦截）。
 - 校验对大文件只比长度；不做断点续传/跨盘 rename 优化；失败回滚依赖备份完整可读。
 - 迁移报告只在本地；不做「从备份一键还原」入口（回滚自动发生，手动还原仍需按目录复制）。
-- 未创建 GitHub Release（按 §28.4 发布纪律，需用户确认）。
+- 未创建 GitHub Release（按 §28.4 发布纪律，需用户确认）。GitHub 最新仍是 5.0.6。
+
+### 29.5 收尾：验证、部署与产物（2026-12-15 晚）
+
+- 恢复工作后重新 dotnet build -c Release -o src\RstcUpdater\bin\Release\net48：0 警告 0 错误，exe ProductVersion 5.3.0+0868c98bd17680c6c162522879ce565156832df9。
+- scripts/release/build-updater-zip.ps1 -OutDir evidence/release/5.3.0 → RSTC-Updater-5.3.0.zip 1,964,663 B，sha256  8B09672B523332E670DEB4D9CF94B655BC40A6A17E607A93A381A7FE15A004F；alidate-pack.ps1 -Kind updater → PACK_VALIDATE=PASS（checks=3 failures=0，16 DLL，无 PCL/）。
+- 部署到稳定目录 E:\其他文件\RSTC-Updater-5.0.1\：先把旧的非 bat 文件（19 个）备份到 _bak-5.3.0，再覆盖（20 个非 bat 文件），保留用户的两个 启动*.bat。RstcUpdater.exe 版本 5.3.0+0868c98。
+- 文档同步到 5.3.0：本文件、docs/验收指引.md、docs/交付说明.md、docs/发布检查清单.md §G、PROJECT_PROFILE.md、README.md（迁移向导与 CLI）。
+- 未建 tag、未推 GitHub Release（发布纪律）；未重跑全量安装（5.3.0 仅改迁移与菜单流程，smoke/menu/language 已在 13d681d 工作树上 PASS）。
