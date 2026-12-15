@@ -26,6 +26,7 @@ internal static class Program
             CopyFailureOnReadOnlyTargetIsRolledBack();
             RootLooksLikeInstance();
             ClientRootWithMinecraftFolder();
+            AllVersionDirsCanBeListed();
             ParentFolderWithSeveralClientRoots();
             JunctionIsNotFollowed();
         }
@@ -286,6 +287,37 @@ internal static class Program
             string.Join(" | ", all.Select(s => s.Name + "|" + s.Dir)));
         Check("N2 结果去重", dirs.Count == dirs.Distinct().Count());
         Check("N2 有 versions 实例时不把 .minecraft 根当作另一个实例", !all.Any(s => s.Name == ".minecraft"));
+    }
+
+    // 5.5.2：用户在游戏目录上点选时，versions 下每个版本目录（包括只有版本文件的）都必须能列出来。
+    // 默认发现仍只列带玩家数据的实例，供旧流程和默认 CLI 使用；向导/CLI 显式选择时会传 includeEmptyVersions。
+    private static void AllVersionDirsCanBeListed()
+    {
+        string game = NewGame("all-versions-target");
+        string client = Path.Combine(_root, "多版本客户端");
+        string versions = Path.Combine(client, ".minecraft", "versions");
+        Write(Path.Combine(versions, "红石镇客户端", "options.txt"), "lang:zh_cn\n");
+        Write(Path.Combine(versions, "26.3", "26.3.json"), "{}");
+        Write(Path.Combine(versions, "fabric-loader-0.20.1-26.3", "26.3.json"), "{}");
+        Write(Path.Combine(versions, "无关文件.txt"), "not a version directory");
+
+        var byDefault = Migration.ResolveSources(client, game);
+        Check("N3 默认发现仍只列有玩家数据的实例",
+            byDefault.Count == 1 && byDefault[0].Name == "红石镇客户端" && byDefault[0].HasPlayerData,
+            string.Join(" | ", byDefault.Select(s => s.Name + "|" + s.HasPlayerData)));
+
+        var listed = Migration.ResolveSources(client, game, includeEmptyVersions: true);
+        var names = new HashSet<string>(listed.Select(s => s.Name), StringComparer.OrdinalIgnoreCase);
+        Check("N3 includeEmptyVersions 列出 versions 下全部版本目录（不列普通文件）",
+            listed.Count == 3 && names.Contains("红石镇客户端") && names.Contains("26.3") &&
+            names.Contains("fabric-loader-0.20.1-26.3"),
+            string.Join(" | ", listed.Select(s => s.Name + "|" + s.HasPlayerData)));
+        Check("N3 只有含玩家数据的版本标为 HasPlayerData",
+            listed.Count(s => s.HasPlayerData) == 1 &&
+            listed.Single(s => s.HasPlayerData).Name == "红石镇客户端" &&
+            listed.Count(s => !s.HasPlayerData) == 2);
+        Check("N3 列出的目录都在所选客户端下且是外部来源",
+            listed.All(s => s.IsExternal && s.Dir.StartsWith(versions, StringComparison.OrdinalIgnoreCase)));
     }
 
     // W4：来源里的联接/符号链接不得跟随（会把外部文件复制进来或成环）。

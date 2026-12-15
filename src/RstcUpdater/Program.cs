@@ -984,19 +984,28 @@ namespace RstcUpdater
             MigrationSource source;
             if (!string.IsNullOrEmpty(fromPath))
             {
-                var resolved = Migration.ResolveSources(fromPath, gameDir);
+                // 和向导保持一致：目录里有多个版本时，必须明确给出实例目录，不能凭“唯一有玩家数据的候选”自动选。
+                var resolved = Migration.ResolveSources(fromPath, gameDir, includeEmptyVersions: true);
                 if (resolved.Count == 0)
                 {
                     Console.Error.WriteLine("在 " + fromPath + " 下没有找到可迁移实例。请选择客户端文件夹（含 .minecraft）、.minecraft、versions 或实例目录。");
                     return 2;
                 }
 
+                if (resolved.Count == 1 && !resolved[0].HasPlayerData)
+                {
+                    Console.Error.WriteLine("在 " + fromPath + " 下只找到没有玩家数据的版本目录（只有版本文件，没有 options.txt、saves 或 mods）：");
+                    Console.Error.WriteLine("  " + resolved[0].Dir);
+                    Console.Error.WriteLine("请指定包含玩家数据的实例目录。");
+                    return 2;
+                }
+
                 if (resolved.Count > 1)
                 {
-                    Console.Error.WriteLine("该路径下有多个实例，请直接指定实例目录：");
+                    Console.Error.WriteLine("该路径下有 " + resolved.Count + " 个版本目录，请直接指定实例目录（--from-path）：");
                     foreach (var item in resolved)
                     {
-                        Console.Error.WriteLine("  " + item.Dir);
+                        Console.Error.WriteLine("  " + item.Dir + (item.HasPlayerData ? "" : "  （无玩家数据，仅版本文件）"));
                     }
 
                     return 4;
@@ -1019,6 +1028,12 @@ namespace RstcUpdater
             if (!Directory.Exists(targetDir))
             {
                 Console.Error.WriteLine("目标实例不存在: " + targetDir);
+                return 2;
+            }
+
+            if (string.Equals(Migration.NormalizeDir(source.Dir), Migration.NormalizeDir(targetDir), StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine("来源实例和目标实例是同一个目录，不能迁移: " + source.Dir);
                 return 2;
             }
 

@@ -1903,12 +1903,19 @@ namespace RstcUpdater
                   (s.Existing > 0 ? " · 同名 " + s.Existing : "")).ToList();
 
             List<Migration.Category> chosen;
-            if (!ScriptMode)
+            // 在这里先复述来源、目标的完整路径，避免用户只看类别数字就按下一步。
+            // 脚本模式也打印该卡片，让回归能核对用户实际看到的预览内容。
+            var contentRows = new List<(string Label, string ValueMarkup)>
             {
-                Ui.Card("可迁移内容", stats.Select(s => (s.Category.Name,
-                    s.Files + " 个文件 / " + (s.Bytes / 1048576.0).ToString("F1") + " MiB" +
-                    (s.Existing > 0 ? "，目标同名 " + s.Existing + " 个" : ""))).ToList());
-            }
+                ("来源实例", Markup.Escape(source.Name + (source.IsExternal ? "（外部目录）" : ""))),
+                ("来源路径", Markup.Escape(source.Dir)),
+                ("目标实例", Markup.Escape(target)),
+                ("目标路径", Markup.Escape(targetDir))
+            };
+            contentRows.AddRange(stats.Select(s => (s.Category.Name,
+                s.Files + " 个文件 / " + (s.Bytes / 1048576.0).ToString("F1") + " MiB" +
+                (s.Existing > 0 ? "，目标同名 " + s.Existing + " 个" : ""))));
+            Ui.Card("可迁移内容", contentRows);
 
             if (ScriptMode)
             {
@@ -1990,6 +1997,7 @@ namespace RstcUpdater
                 ("来源", Markup.Escape(source.IsExternal ? source.Name + "（外部目录）" : source.Name)),
                 ("来源路径", Markup.Escape(source.Dir)),
                 ("目标实例", Markup.Escape(target)),
+                ("目标路径", Markup.Escape(targetDir)),
                 ("类别", Markup.Escape(string.Join("、", chosen.Select(c => c.Name)))),
                 ("文件数", files + " 个"),
                 ("预计大小", (bytes / 1048576.0).ToString("F1") + " MiB"),
@@ -2083,7 +2091,10 @@ namespace RstcUpdater
             }
         }
 
-        /// <summary>把用户给的路径解析成唯一的旧实例；多实例时再让用户选。</summary>
+        /// <summary>
+        /// 把用户给的路径解析成旧实例：选中的是游戏目录时，versions 下的每个版本目录都要列出来让用户
+        /// 明确选择（包括没有玩家数据的版本），不再凭“唯一候选”自动决定来源；只有直接选中某个实例目录才直接采用。
+        /// </summary>
         private static MigrationSource ChooseSourceFromPath(string path, string targetDir, string gameDir)
         {
             if (string.IsNullOrWhiteSpace(path))
@@ -2091,7 +2102,17 @@ namespace RstcUpdater
                 return null;
             }
 
-            var resolved = Migration.ResolveSources(path, gameDir);
+            string chosenDir = null;
+            try
+            {
+                chosenDir = Migration.NormalizeDir(path);
+            }
+            catch (Exception)
+            {
+            }
+
+            // includeEmptyVersions：带玩家数据的“唯一候选”也不能跳过选择；列出所有版本目录（含只有 json/jar 的）。
+            var resolved = Migration.ResolveSources(path, gameDir, includeEmptyVersions: true);
             if (resolved.Count == 0)
             {
                 Ui.Note("该路径下没有找到可迁移实例。请选择客户端文件夹（含 .minecraft）、.minecraft、versions 或实例目录。", true);
@@ -2105,15 +2126,24 @@ namespace RstcUpdater
                 return null;
             }
 
-            if (resolved.Count == 1)
+            // 只有用户直接指向了某个实例目录，才视为他已经选定；选的是父目录（哪怕只有一个候选）都必须展示列表。
+            if (resolved.Count == 1 && chosenDir != null && SamePath(chosenDir, resolved[0].Dir) && resolved[0].HasPlayerData)
             {
                 return resolved[0];
             }
 
             // 选了上一级目录时，先把范围缩小到具体客户端，避免一屏列出几十个历史实例。
+            // 先排除没有任何带玩家数据版本的客户端（选了也没东西可迁）。
             var groups = resolved
                 .GroupBy(s => (s.Root ?? "").TrimEnd('\\', '/'), StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Any(s => s.HasPlayerData))
                 .ToList();
+            if (groups.Count == 0)
+            {
+                Ui.Note("该路径下找到了 " + resolved.Count + " 个版本目录，但都没有可迁移的玩家数据（需要 options.txt、saves 或 mods）。", true);
+                return null;
+            }
+
             if (groups.Count > 1)
             {
                 var rootLabels = groups.Select(g => ClientRootName(g.Key)).ToList();
@@ -2130,15 +2160,47 @@ namespace RstcUpdater
                 }
 
                 resolved = groups[rootLabels.IndexOf(rootPick)].ToList();
-                if (resolved.Count == 1)
-                {
-                    return resolved[0];
-                }
+            }
+            else
+            {
+                resolved = groups[0].ToList();
             }
 
-            var labels = resolved.Select(s => (s.IsExternal ? "外部: " : "") + s.Name + " — " + s.Dir).ToList();
-            string picked = SelectPrompt("该目录下有多个实例，选择来源:", labels);
-            return picked == null ? null : resolved[labels.IndexOf(picked)];
+            // 绝不能少列无玩家数据的版本目录，否则用户会以为只有自动选中的那个实例。
+            // “返回上一步”同时保证选项数 ≥ 2，避免 SelectPrompt 对单选项静默返回。
+            const string backLabel = "返回上一步";
+            var labels = resolved.Select(s =>
+            {
+                string status = s.HasPlayerData ? "" : "（无玩家数据，仅版本文件）";
+                return (s.IsExternal ? "外部: " : "") + s.Name + status + " — " + s.Dir;
+            }).ToList();
+            labels.Add(backLabel);
+            string title = resolved.Count == 1
+                ? "该目录下有 1 个有玩家数据的版本，请核对路径并选择要迁移的实例:"
+                : "该目录下有 " + resolved.Count + " 个版本目录，请选择要迁移的实例（无玩家数据的不能作为来源）:";
+
+            while (true)
+            {
+                string picked = SelectPrompt(title, labels);
+                if (picked == null || picked == backLabel)
+                {
+                    return null;
+                }
+
+                int index = labels.IndexOf(picked);
+                MigrationSource candidate = index >= 0 && index < resolved.Count ? resolved[index] : null;
+                if (candidate == null)
+                {
+                    return null;
+                }
+
+                if (candidate.HasPlayerData)
+                {
+                    return candidate;
+                }
+
+                Ui.Note("「" + candidate.Name + "」没有可迁移的玩家数据（只有版本文件）。请选择有玩家数据的实例。", true);
+            }
         }
 
         private static string ClientRootName(string root)

@@ -31,6 +31,15 @@ namespace RstcUpdater
         {
             get { return IsExternal ? Name + "（外部）" : Name; }
         }
+
+        /// <summary>
+        /// 该版本目录是否有可迁移的玩家数据。仅用于界面标注；有些版本目录只有
+        /// json / jar 等版本文件，会被 <see cref="ResolveSources"/> 默认过滤掉。
+        /// </summary>
+        public bool HasPlayerData
+        {
+            get { return Migration.LooksLikeInstance(Dir); }
+        }
     }
 
     internal sealed class CategoryStat
@@ -160,7 +169,7 @@ namespace RstcUpdater
         /// 目录里存在 versions 且其中含实例时，优先枚举 versions，不再把该目录本身当作实例。
         /// 客户端根目录下的 .minecraft 是实际游戏目录（旧版启动器/整合包常见的布局）。
         /// </summary>
-        public static List<MigrationSource> ResolveSources(string path, string gameDir = null)
+        public static List<MigrationSource> ResolveSources(string path, string gameDir = null, bool includeEmptyVersions = false)
         {
             var result = new List<MigrationSource>();
             if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
@@ -169,7 +178,7 @@ namespace RstcUpdater
             }
 
             string full = NormalizeDir(path);
-            CollectSources(full, gameDir, result, 0);
+            CollectSources(full, gameDir, result, 0, includeEmptyVersions);
 
             // 去重（同一实例可能被多条路径扫到），排序后返回。
             var unique = new List<MigrationSource>();
@@ -189,7 +198,7 @@ namespace RstcUpdater
         /// <summary>
         /// 递归收集来源。层级有限：客户端根 → .minecraft → 实例；或上一级目录 → 客户端根 → 实例。
         /// </summary>
-        private static void CollectSources(string dir, string gameDir, List<MigrationSource> result, int depth)
+        private static void CollectSources(string dir, string gameDir, List<MigrationSource> result, int depth, bool includeEmptyVersions)
         {
             if (depth > 3 || string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
             {
@@ -203,7 +212,9 @@ namespace RstcUpdater
                 // 游戏目录：只枚举 versions 下的实例，不把整个 .minecraft 当作实例。
                 foreach (string instance in SafeDirectories(versions))
                 {
-                    if (!IsReparsePoint(instance) && LooksLikeInstance(instance))
+                    // 交互向导传 includeEmptyVersions=true：versions 下的每个目录都要列出来让用户明确选择，
+                    // 绝不能因为“只有一个像实例的候选”就替用户决定来源。HasPlayerData 标注哪些有数据。
+                    if (!IsReparsePoint(instance) && (LooksLikeInstance(instance) || includeEmptyVersions))
                     {
                         result.Add(CreateSource(gameDir, dir, instance));
                     }
@@ -221,7 +232,7 @@ namespace RstcUpdater
             string nested = Path.Combine(dir, ".minecraft");
             if (!IsReparsePoint(nested) && Directory.Exists(nested))
             {
-                CollectSources(nested, gameDir, result, depth + 1);
+                CollectSources(nested, gameDir, result, depth + 1, includeEmptyVersions);
                 if (result.Count == before && LooksLikeInstance(dir))
                 {
                     result.Add(CreateSource(gameDir, dir, dir));
@@ -242,7 +253,7 @@ namespace RstcUpdater
                                   Directory.Exists(Path.Combine(child, "versions"));
                 if (clientRoot)
                 {
-                    CollectSources(child, gameDir, result, depth + 1);
+                    CollectSources(child, gameDir, result, depth + 1, includeEmptyVersions);
                 }
                 else if (LooksLikeInstance(child))
                 {
