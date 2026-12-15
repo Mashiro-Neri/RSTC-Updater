@@ -782,7 +782,7 @@ namespace RstcUpdater
         /// 与 SelectPrompt 同一套配色；取消返回 null，已确认返回勾选项（可为空列表）。
         /// 脚本模式：一行逗号分隔的选项（空行/"无" = 一项都不勾）；"b"/"返回" = 取消。
         /// </summary>
-        private static List<string> MultiSelectPrompt(string title, IReadOnlyList<string> choices)
+        private static List<string> MultiSelectPrompt(string title, IReadOnlyList<string> choices, bool requireSelection = false)
         {
             if (ScriptMode)
             {
@@ -795,6 +795,11 @@ namespace RstcUpdater
                 var picked = new List<string>();
                 if (answer.Length == 0 || answer == "无")
                 {
+                    if (requireSelection)
+                    {
+                        throw new FlowFailureException(2, "菜单脚本必须至少勾选一项（" + title + "）");
+                    }
+
                     return picked;
                 }
 
@@ -842,6 +847,12 @@ namespace RstcUpdater
 
                     if (trimmed.Length == 0)
                     {
+                        if (requireSelection)
+                        {
+                            Console.WriteLine("  请至少勾选一项：输入编号后用逗号分隔。");
+                            continue;
+                        }
+
                         return new List<string>();
                     }
 
@@ -878,6 +889,7 @@ namespace RstcUpdater
 
             int selected = 0;
             var marked = new HashSet<int>();
+            string notice = null;
             int top;
             try
             {
@@ -929,9 +941,9 @@ namespace RstcUpdater
                     }
 
                     MenuSetCursor(0, top + 1 + viewport);
-                    Console.ForegroundColor = ConsoleColor.DarkGray;
-                    Console.Write("  ↑↓ 移动  空格 勾选  Enter 确认  Esc/B 取消（已选 " + marked.Count + " 项" +
-                                  (choices.Count > viewport ? "，第 " + (first + 1) + "-" + (first + viewport) + " / " + choices.Count + " 项" : "") + "）");
+                    Console.ForegroundColor = notice != null ? ConsoleColor.Yellow : ConsoleColor.DarkGray;
+                    Console.Write(notice ?? ("  ↑↓ 移动  空格 勾选  Enter 确认  Esc/B 取消（已选 " + marked.Count + " 项" +
+                                  (choices.Count > viewport ? "，第 " + (first + 1) + "-" + (first + viewport) + " / " + choices.Count + " 项" : "") + "）"));
                     Console.ResetColor();
                     Console.Write("\x1b[K");
 
@@ -952,6 +964,7 @@ namespace RstcUpdater
                     }
                     else if (key.Key == ConsoleKey.Spacebar)
                     {
+                        notice = null;
                         if (!marked.Remove(selected))
                         {
                             marked.Add(selected);
@@ -959,6 +972,12 @@ namespace RstcUpdater
                     }
                     else if (key.Key == ConsoleKey.Enter)
                     {
+                        if (requireSelection && marked.Count == 0)
+                        {
+                            notice = "  还没有勾选任何类别：↑↓ 移动，空格勾选，再按 Enter 确认；Esc 返回";
+                            continue;
+                        }
+
                         Console.WriteLine();
                         return marked.OrderBy(i => i).Select(i => choices[i]).ToList();
                     }
@@ -1925,26 +1944,35 @@ namespace RstcUpdater
             }
             else
             {
-                string scope = SelectPrompt("迁移内容:", new[]
+                while (true)
                 {
-                    "全部迁移（推荐，含 Distant Horizons 缓存）",
-                    "自定义选择类别",
-                    "返回菜单"
-                });
-                if (scope == null || scope == "返回菜单")
-                {
-                    return;
-                }
+                    string scope = SelectPrompt("迁移内容:", new[]
+                    {
+                        "全部迁移（推荐，含 Distant Horizons 缓存）",
+                        "自定义选择类别",
+                        "返回菜单"
+                    });
+                    if (scope == null || scope == "返回菜单")
+                    {
+                        return;
+                    }
 
-                if (scope.StartsWith("全部", StringComparison.Ordinal))
-                {
-                    chosen = Migration.Categories.ToList();
-                }
-                else
-                {
-                    var names = MultiPrompt("选择要迁移的类别（类别内全选）:", categoryLabels);
+                    if (scope.StartsWith("全部", StringComparison.Ordinal))
+                    {
+                        chosen = Migration.Categories.ToList();
+                        break;
+                    }
+
+                    var names = MultiSelectPrompt("选择要迁移的类别（类别内全选）", categoryLabels, true);
+                    if (names == null)
+                    {
+                        // Esc/B 从类别选择返回上一步“迁移内容”，不退出整个向导。
+                        continue;
+                    }
+
                     chosen = stats.Where(s => names.Any(n => n.StartsWith(s.Category.Name, StringComparison.Ordinal)))
                         .Select(s => s.Category).ToList();
+                    break;
                 }
             }
 
@@ -2043,7 +2071,9 @@ namespace RstcUpdater
                     Ui.Card("迁移完成", new[]
                     {
                         ("来源", Markup.Escape(source.Name)),
+                        ("来源路径", Markup.Escape(source.Dir)),
                         ("目标实例", Markup.Escape(target)),
+                        ("目标路径", Markup.Escape(targetDir)),
                         ("文件数", report.Files + " 个"),
                         ("大小", (report.Bytes / 1048576.0).ToString("F1") + " MiB"),
                         ("耗时", report.Elapsed),
