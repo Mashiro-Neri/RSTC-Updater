@@ -590,3 +590,47 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - CLI `--from-path <客户端根或 versions>` 不再代选：多版本目录时 **exit 4** 列出候选并要求传具体实例目录（保持既有安全约定）。交互向导则列出全部版本目录让用户选择；用户直接输入的路径本身已是具体实例目录时不重复提问，但预览/确认仍复述实际路径。
 - 无玩家数据的版本目录只作为可见选项与只读提示，不会被自动迁移；是否含玩家数据以 `options.txt`/`mods`/`saves` 任一存在判定（与 5.3.0 起一致），不会读取存档内容或启动器配置来猜测。
 - 本次为缺陷修复，无新的独立审查结论，亦未建 tag / 未推 GitHub Release（5.0.7 起惯例）；由作者复现、补测试并完成上述回归与真实只读目录复验。既有 v1 独立审查结论见 §13–§28，对 5.5.0 修复稿的复审未留下结论的情况见 §31.5。
+
+## 34. 5.5.3：迁移自定义类别选择与完成回显（2026-12-16）
+
+### 34.1 问题与根因
+
+- 用户实测反馈（转述）：迁移向导的「自定义选择类别」按 Enter 没有反应，Esc 又直接退出到菜单，回不到「迁移内容」重选；而且迁移完成后不知道是哪个实例迁到了哪里，质疑自定义与全部迁移是否真有区别。
+- 根因：`MigrateAction` 的「自定义」分支仍在用 Spectre 的 `MultiSelectionPrompt`：没有勾选时 `Required()` 让 Enter 不产生结果，Esc 返回 null 后该分支直接 `return`，于是回到菜单而不是重选步骤；且该分支没有 `MultiSelectPrompt` 的空选提示与中文控件。完成卡片只显示目标实例与统计，没有列出实际来源实例/路径、目标路径。
+- 测试缺口：此前的 `migration-menu-smoke.ps1` 用 `--menu-script` 驱动脚本模式，脚本模式不经过新的交互式多选控件；`migration-harness` 只测解析/事务层。因此 5.5.2 的全绿没有覆盖「真实 TUI 里自定义勾选→空选提示→Esc 返回→勾选再确认→完成回显」。本次补了 `migration-interactive-smoke.ps1`。
+
+### 34.2 实现（提交 `ed12dfb`）
+
+- **`Menu.cs` 交互式多选**：`MultiSelectPrompt(title, choices, requireSelection = false)` 增加空选保护。`requireSelection=true` 时空选按 Enter 不再返回空结果：显示「还没有勾选任何类别：↑↓ 移动，空格勾选，再按 Enter 确认；Esc 返回」，继续留在选择步骤；按空格清提示。Esc 仍返回 null。脚本模式空选仍以 `FlowFailureException(2, …)` 失败，行为不变。
+- **返回路径**：迁移向导的「自定义」分支改为循环：`SelectPrompt` 返回「自定义」→ `MultiSelectPrompt(..., requireSelection: true)` 返回 null（Esc）时 `continue`，回到「迁移内容（全部/自定义/返回菜单）」；再次选「自定义」可重新勾选。不会因为 Esc 掉出向导。
+- **完成回显**：`Ui.Card("迁移完成", …)` 增加 `来源`（实例名）、`来源路径`（`MigrationSource.Dir` 完整路径）、`目标实例`、`目标路径`（完整路径）四行，与文件数/大小/耗时/跳过/校验/备份统计一起显示；用户可直接核对迁移了哪个实例、到了哪里。
+- **版本**：`RstcUpdater.csproj` Version / AssemblyVersion / FileVersion 升至 **5.5.3**。
+
+### 34.3 验证（Release 构建，提交 `ed12dfb22feaa926e8135e053efe321234bab37e`）
+
+- `dotnet build src\RstcUpdater\RstcUpdater.csproj -c Release`：**0 警告 0 错误**；exe `ProductVersion=5.5.3+ed12dfb22feaa926e8135e053efe321234bab37e`，`FileVersion=5.5.3.0`，sha256 `2BF9455419AFA5536D2983A637E8EBC68D24548372CFE4A520A6D83AE697B01C`。
+- 回归（证据目录 `evidence/v1/<suite>/ed12dfb22feaa926e8135e053efe321234bab37e/`）：
+  - **新增 `migration-interactive-smoke.ps1`：14/14 PASS**（`MIGRATION_INTERACTIVE_SMOKE=PASS`）。用真实控制台窗口与 ConCapture 驱动 TUI：进入迁移→选原版 26.3 夹具目录→目标实例→自定义→**不勾选直接 Enter** 断言出现「还没有勾选任何类别」且仍在选择→Esc 回「迁移内容」→重选自定义→勾选 2 个类别（存档、截图）→Enter→确认卡只列这 2 类→完成卡断言含完整 `来源路径 …旧实例`、`目标路径 …目标实例`、`文件数 2 个`→空格返回主菜单；并断言未选类别（设置/模组/地图/DH）没有被写入、来源实例只读未改动。
+  - `migration-menu-smoke.ps1`：**17/17 PASS**，`V1_MIGRATION_MENU_SMOKE=PASS`（脚本模式多版本目录/无数据项/路径回显回归保持）。
+  - `smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：**32/32 PASS**（`V1_SMOKE=PASS`）。
+  - `menu-smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：**12/12 PASS**（`V1_MENU_SMOKE=PASS`）。
+  - `language-smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：**12/12 PASS**（`V1_LANGUAGE_SMOKE=PASS`）。
+  - `migration-harness`：**37 个 `[OK]`**，`MIGRATION_HARNESS=PASS`（附加编译输出见该目录 `build.txt`）。
+  - `state-harness`：**16 项 PASS**，`STATE_HARNESS=PASS`。
+  - `pack-harness.ps1`：**55 项 PASS**，`PACK_HARNESS=PASS checks=55`。
+  - 旧 stage-0 pack spike 本轮未重跑（5.5.1 基线 47/47；`pack-harness` 55 项覆盖包事务路径，本轮未改 pack 写入）。
+- 本轮改动限定在迁移向导的多选/完成卡与新增测试，未改解析层、事务层和 `--menu-script` 既有脚本模式。
+
+### 34.4 产物、部署与收尾
+
+- `scripts/release/build-updater-zip.ps1 -OutDir evidence\release\5.5.3` → `evidence/release/5.5.3/RSTC-Updater-5.5.3.zip`：**1,973,531 B**，sha256 `3A6CC19189C479D578A5857F29685D5713130B6050FEE4F2FE3A6B64DF357B16`。
+- `validate-pack.ps1 -ZipPath ... -Kind updater`：`PACK_VALIDATE=PASS`（checks=3 failures=0；含 exe、16 DLL、无 `PCL/`；`evidence/release/5.5.3/validate.txt`）。
+- 部署到稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\`：原 19 个非 bat 文件备份至 `_bak-5.5.3`；从包覆盖 19 个非 bat 文件（跳过包内 `启动.bat`，保留用户 `启动.bat` 与 `启动-直连加速.bat`），逐文件 sha256 比较 **0 不一致**，两个 bat 哈希未变；部署后顶层 21 个文件，exe `ProductVersion=5.5.3+ed12dfb22feaa926e8135e053efe321234bab37e`，exe sha256 与构建一致。证据 `evidence/acceptance/20261216_deploy-5.5.3/deploy.txt`。
+- 部署后 `RstcUpdater.exe --check-self` exit 0：当前 5.5.3 / 远端 v5.0.6 → 已是最新版本（远端较旧，不触发降级）；证据同目录 `check-self.txt`。
+- 文档同步：本文件、`docs/发布检查清单.md`（§L）、`docs/验收指引.md`、`docs/交付说明.md`、`PROJECT_PROFILE.md`；`master` 含代码与文档提交并已推送。
+
+### 34.5 已知限制
+
+- 自定义类别按整类勾选（存档、设置与键位、模组、资源包、光影、截图、地图、DH），不支持在一类里只选部分文件；全部迁移仍整类迁移且不带筛选。
+- 交互式多选仅在真实 TTY 的 TUI 路径生效；`--menu-script` 仍走脚本模式的既有输入顺序（测试兼容）。窗口窄于提示文案时由控制台自动折行。
+- 本次为缺陷修复，无新的独立审查结论，亦未建 tag / 未推 GitHub Release（5.0.7 起惯例；GitHub 最新 Release 仍为 v5.0.6）。
