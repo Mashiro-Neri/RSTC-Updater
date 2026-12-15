@@ -29,3 +29,7 @@ evidence/
 .omo/
 **/.codegraph/
 **/.omo/
+
+# Test harness build outputs
+scripts/**/bin/
+scripts/**/obj/
