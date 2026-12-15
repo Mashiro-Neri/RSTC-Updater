@@ -425,4 +425,68 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - 未建 tag / 未推 GitHub Release（5.0.7 起的发布纪律：需用户先同意）；GitHub 最新 Release 仍是 v5.0.6，因此在线自更新不会把用户升到 5.4.0，本地稳定目录即交付物。
 - 本版未重跑在线全量安装（约 90 s / 936 MiB）；5.4.0 对安装路径只新增完成标记、清理半成品与成功后的删除，已由 `smoke` 本地安装与两个 harness 覆盖，真实安装链路自 5.1.0 起未变更。
 - 迁移写入后校验对 >8 MiB 文件只比长度；失败回滚依赖备份可读；回滚不完整时程序只如实报告，人工核对备份目录仍是最终手段。
-- 自更新成功后仍以 `Environment.Exit(0)` 结束进程（既有行为，未在本版改动）；5.4.0 差异未再做独立复审，建议下一次审查覆盖 §30.2 的改动面。
+- 自更新成功后仍以 `Environment.Exit(0)` 结束进程（既有行为，未在本版改动）；5.4.0 的差异随后由 reviewer-541 复审并提出 9 项（3 P1 / 4 P2 / 2 P3），均已在本版 5.5.0 修复（§31）。5.5.0 修复稿的二次复审因审查上下文耗尽未完成，见 §31.5。
+
+## 31. 5.5.0：整包事务、迁移幂等与半成品判定修复（2026-12-15）
+
+### 31.1 背景
+
+- 独立审查 reviewer-541 复审 5.4.0，确认 9 个问题（3 个 P1、4 个 P2、2 个 P3）：
+  - P1-1 整包安装/更新的写入或删除阶段抛异常时不自动回滚，journal 留在 `writing`，实例半新半旧。
+  - P1-2 journal 漏记 `modrinth.index.json` 与 `RSTC_version.txt`；`done` 早于校验；校验失败不可回滚且备份不再受保护。
+  - P1-3 `TrimBackups` 会删掉迁移备份 `rstc-backup\migrate_*`，也可能删掉本次成功更新自己的备份。
+  - P2-1 迁移「完整重跑」返回 exit 2 / 报错，但 report 写 `success:true, files:0, skippedIdentical:N`。
+  - P2-2 迁移的顶格类别目录/顶层文件是联接或符号链接时被跟随。
+  - P2-3 `IsIncompleteInstallation` 的「json 无 jar」启发式既误伤 Fabric/26.3 版本目录，又漏判空目录与 json+jar 半成品；标记写入晚于 `CreateInstance`。
+  - P2-4 早期拒绝（冲突 abort、无文件）没有 `report.json`。
+  - P3-5 `--categories` 空白与空串处理不一致。
+  - P3-6 `DrawTransfer` 在极窄窗口（≤17 列）仍可能超出。
+- 用户要求继续完整收尾、不中途反复询问；HUD 风格冻结，玩家真实目录只读。
+
+### 31.2 实现（提交 `ccd4301`）
+
+- **整包更新/安装事务化（`PackApplier.cs`）**：
+  - `Apply` 开始时先写 journal（`writing`，备份路径取 journal 中已记录的真实目录），记录 `modrinth.index.json` 与 `RSTC_version.txt` 等生成文件；任何写入/删除异常都会进入同一回滚路径（删除本次新建文件、按备份恢复被删/被覆盖文件），成功后 journal 才写 `done`。
+  - 应用后校验（`PACK_VERIFY`）失败不再输出 `PACK_APPLY=PASS`：先打印 `PACK_VERIFY=FAIL`，自动回滚，返回 exit 8；写入异常回滚后返回 exit 7，输出「正在自动回滚」「已自动回滚成功」，journal 写 `rolledback` 而不是 `done`。
+  - 回滚只使用 journal 记录的备份；备份缺失时拒绝回滚（「备份缺失，拒绝回滚」），journal 记 `failed`，不伪称 `rolledback`，该失败 journal 与 `migrate_*` 备份均受 `TrimBackups` 保护（只清理非保护、超出保留数的整包备份）。
+- **迁移幂等、联接与早期 report（`Migration.cs`）**：
+  - 完整重跑且全部文件相同：exit 0、`MIGRATE=PASS`，report `success:true, files:0, skippedIdentical>0`，提示「无需复制文件」。
+  - 顶层类别目录/文件为联接或符号链接同样拒绝（exit 2），不复制、不覆盖目标、不读出链接指向的秘密文件。
+  - 冲突 abort / 无文件的早期拒绝也写 `report.json`（`success:false`、消息、`backupRoot` 与报告目录一致），且不复制、不备份任何文件。
+  - `--categories` 每项先 trim 两侧空白再校验；空项被拒绝并给出可读错误「不支持空项」。
+- **半成品判定（`Installer.cs`、`Menu.cs`）**：
+  - `IsIncompleteInstallation` 只认 `.rstc-installing` 标记；原版 26.3 与 Fabric profile（`fabric-loader-0.20.1-26.3`）永不判半成品；json 无 jar 的完整/普通版本、空目录、无 marker 的 `modrinth.index.json` 目录都不再误判。
+  - 安装流程在 `CreateInstance` 之前创建实例目录并写入 marker；成功后删除 marker；`DeleteIncompleteInstallation` 仍只允许删除 `versions` 下名字合法且带 marker 的目录。
+- **窄窗口进度与选中态（`ProgressLine.cs`、`Menu.cs`）**：
+  - `DrawTransfer` 去掉宽度下限：尾串逐级缩短（full→short→mini），条宽不足 10 再缩，不足 4 时隐藏进度条只留百分比；仍超宽时截断，宽度≤0（重定向日志）不截断。
+  - `SelectPrompt` 选中行背景由 DarkCyan 改为与其它菜单一致的 Red + White（HUD 风格不变）。
+- 版本升至 5.5.0；新增入库 `scripts/v1/pack-harness.ps1`（pack 事务/Trim/迁移幂等对抗性测试）；`state-harness` 扩展半成品判定断言，旧 stage-0 pack spike 的 journal 断言同步为 `failed`。
+
+### 31.3 验证（Release 构建，提交 `ccd4301`）
+
+- `dotnet build src\RstcUpdater\RstcUpdater.csproj -c Release`：0 警告 0 错误；exe `ProductVersion=5.5.0+ccd4301a992e9710c42d718542b19a008e59e3a6`，`FileVersion=5.5.0.0`。
+- 回归（证据目录 `evidence/v1/*/ccd4301a992e9710c42d718542b19a008e59e3a6/`）：
+  - `smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：32/32 PASS（`V1_SMOKE=PASS`）。
+  - `menu-smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：12/12 PASS（`V1_MENU_SMOKE=PASS`）。
+  - `language-smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：12/12 PASS（`V1_LANGUAGE_SMOKE=PASS`）。
+- 对抗性测试：
+  - `scripts/v1/pack-harness.ps1` → **55 项 PASS**，`PACK_HARNESS=PASS checks=55`（`evidence/v1/pack-harness/ccd4301…/harness.txt`）。覆盖 A 写入异常 exit 7 自动回滚（版本号/index/options/文件恢复，journal=`rolledback`，不输出 `PACK_APPLY=PASS`）；B 校验失败 exit 8 自动回滚；C 正常更新 `done`；D 备份缺失拒绝回滚 + journal=`failed` + 失败备份与 `migrate_*` 不被 Trim + 非保护整包备份只留最近 3 份；E 冲突 abort 早期拒绝也写 report.json 且 `backupRoot` 正确、无文件复制；F categories 空白 trim、空项拒绝、完整重跑 exit 0 且 files=0；G 顶层 saves 联接被拒、秘密文件未复制、目标存档未改。
+  - `scripts/v1/migration-harness`：25 个 `[OK]`，`MIGRATION_HARNESS=PASS`（含 F1 校验失败回滚、F2 只读、F3 取消、W1 versions 优先、W3 备份缺失如实报告、W4 联接）。
+  - `scripts/v1/state-harness`：16 项 `PASS`，`STATE_HARNESS=PASS`（半成品标记、原版/Fabric 排除、拒绝删除完整实例、非法名拒绝、删除带标记目录）。
+  - 旧 `scripts\spike\run-pack-0-5.ps1 -GameDir C:\Temp\rstc-spike55b`：47/47 PASS，`PACK_0_5=PASS`（`evidence/stage0/pack-0-5/ccd4301…/`）。
+- 部署后 `RstcUpdater.exe --check-self` exit 0：当前 5.5.0 / 远端 v5.0.6 → 已是最新版本（远端较旧，不触发降级）。
+
+### 31.4 产物、部署与收尾
+
+- `scripts/release/build-updater-zip.ps1 -OutDir evidence\release\5.5.0` → `evidence/release/5.5.0/RSTC-Updater-5.5.0.zip`：**1,972,028 B**，sha256 `0DB38577032BC04E6FF1FFBB5CE6E2FD411CCF15D12709B1C816B30FBF458C21`（同名 `.sha256.txt`）。
+- `validate-pack.ps1 -Kind updater` → `PACK_VALIDATE=PASS`（checks=3 failures=0；包含 exe、16 DLL、无 `PCL/`；`evidence/release/5.5.0/validate.txt`）。
+- 部署到稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\`：原 19 个非 bat 文件备份至 `_bak-5.5.0`；从包覆盖 19 个文件（跳过包内 `启动.bat`，保留用户的 `启动.bat` 与 `启动-直连加速.bat`），逐文件 sha256 比对 0 不一致、bat 哈希未变；部署后 21 个文件，exe `ProductVersion=5.5.0+ccd4301a992e9710c42d718542b19a008e59e3a6`，exe sha256 `DCC718DB2FB727E9F957E9BD74BEACEF8C0798371A72C7137212FEBE0513380D`。
+- 文档同步：本文件、`docs/发布检查清单.md`（§I）、`docs/验收指引.md`、`docs/交付说明.md`、`PROJECT_PROFILE.md`；`master` 已推送。
+
+### 31.5 已知限制
+
+- **未建 tag / 未推 GitHub Release**（5.0.7 起惯例：公开前需用户同意）。GitHub 最新 Release 仍是 v5.0.6，因此在线自更新不会把用户升到 5.5.0；稳定目录即本地交付物。
+- 自动回滚只覆盖进程内的写入/删除异常与校验失败；进程被强杀或断电时 journal 留在 `writing`，需按既有 `--rollback` / 菜单回滚处理，不能凭空自动恢复。
+- 本版未重跑在线全量安装（依赖网络下载 26.3 与 6.0.1）；验证使用离线夹具、真实 CLI 流程与对抗性 harness。既有真实全量安装证据见 `docs/交付说明.md` §3（5.0.4/5.0.6）。
+- reviewer-541 列出的可选体验项未在本轮改造：Beta 通道选择不持久化；部分向导子步骤的 `b`/Esc 返回主菜单而非上一级；`--status` 约 2 秒。
+- reviewer-541 对 5.5.0 修复稿（`ccd4301`）的二次复审在输出结论前上下文耗尽、未留下审查意见；因此本轮没有新的独立复审结论。修复由作者复核，并由 §31.3 的 pack / migration / state 对抗 harness、smoke、menu-smoke、language-smoke 与旧 stage-0 spike 覆盖；建议下一次独立审查优先覆盖 `ccd4301` 的 `PackApplier` 事务与 `Migration` 幂等改动。
