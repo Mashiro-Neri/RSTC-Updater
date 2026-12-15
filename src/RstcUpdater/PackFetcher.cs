@@ -77,7 +77,28 @@ namespace RstcUpdater
         }
 
         /// <summary>原版安装失败时请求中止后台整合包下载。</summary>
-        public static volatile bool AbortRequested;
+        private static volatile bool _abortRequested;
+        private static CancellationTokenSource _abortSignal = new CancellationTokenSource();
+
+        /// <summary>请求中止后台整合包下载：置 true 会立即取消正在进行的连接与读取（保留 .part 供续试）。</summary>
+        public static bool AbortRequested
+        {
+            get { return _abortRequested; }
+            set
+            {
+                _abortRequested = value;
+                if (value)
+                {
+                    try
+                    {
+                        _abortSignal.Cancel();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                }
+            }
+        }
 
         public static long LastBytes;
         public static long LastTotal;
@@ -270,6 +291,7 @@ namespace RstcUpdater
                 }
             }
 
+            _abortSignal = new CancellationTokenSource();
             AbortRequested = false;
             long freeBefore = GetFreeSpace(gameDir);
             var sw = Stopwatch.StartNew();
@@ -303,6 +325,11 @@ namespace RstcUpdater
             LastTotal = expectedSize;
             foreach (var candidate in candidates)
             {
+                if (AbortRequested)
+                {
+                    throw new OperationCanceledException("下载已取消");
+                }
+
                 ActiveSource = candidate.Value;
                 LastBytes = 0;
                 string partial = dest + ".part";
@@ -334,14 +361,20 @@ namespace RstcUpdater
                             int read;
                             while (true)
                             {
-                                using (var readCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(60)))
+                                using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(_abortSignal.Token))
                                 {
+                                    readCts.CancelAfter(TimeSpan.FromSeconds(60));
                                     try
                                     {
                                         read = await input.ReadAsync(buffer, 0, buffer.Length, readCts.Token).ConfigureAwait(false);
                                     }
                                     catch (OperationCanceledException)
                                     {
+                                        if (AbortRequested)
+                                        {
+                                            throw new OperationCanceledException("下载已取消");
+                                        }
+
                                         throw new IOException("下载 60 秒无数据（卡死），切换下载源");
                                     }
                                 }
@@ -398,6 +431,11 @@ namespace RstcUpdater
 
                     File.Move(partial, dest);
                     return;
+                }
+                catch (OperationCanceledException)
+                {
+                    // 用户取消：立刻停止，不换源、不删除 .part（下次可继续尝试下载）。
+                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -574,7 +612,7 @@ namespace RstcUpdater
         /// <summary>只给“拿到响应头”设上限：连接挂着不动时尽快换源，正文下载仍走 60 秒无数据检测。</summary>
         private static async Task<HttpResponseMessage> GetWithConnectTimeoutAsync(HttpClient http, string url, int seconds)
         {
-            using (var cts = new CancellationTokenSource())
+            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(_abortSignal.Token))
             {
                 Task<HttpResponseMessage> task = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                 Task completed = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(seconds))).ConfigureAwait(false);

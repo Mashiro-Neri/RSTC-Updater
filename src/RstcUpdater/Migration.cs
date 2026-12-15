@@ -39,10 +39,12 @@ namespace RstcUpdater
         public int Files;
         public long Bytes;
         public int Existing;
+        public long ExistingBytes;
         public int Skipped;
         public int BackedUp;
         public int Verified;
         public int VerifyFailed;
+        public List<string> Errors = new List<string>();
     }
 
     internal sealed class MigrationReport
@@ -60,10 +62,17 @@ namespace RstcUpdater
         public long Bytes;
         public string BackupRoot;
         public string ReportPath;
+        /// <summary>report.json 写入失败时的原因（供诊断；正常为 null）。</summary>
+        public string ReportError;
         public DateTime Started;
         public DateTime Finished;
         public bool Cancelled;
         public bool Failed;
+        /// <summary>回滚是否完整成功（被覆盖文件全部恢复、新建文件全部删除或本无需要回滚的项）。</summary>
+        public bool RolledBack;
+        public int RollbackRestored;
+        public int RollbackRemoved;
+        public List<string> RollbackFailed = new List<string>();
         public string Message;
 
         public string Elapsed
@@ -144,8 +153,12 @@ namespace RstcUpdater
             return result;
         }
 
-        /// <summary>把用户选择的路径解析成来源列表：.minecraft 根、versions 目录或实例目录都可。</summary>
-        public static List<MigrationSource> ResolveSources(string path)
+        /// <summary>
+        /// 把用户选择的路径解析成来源列表：.minecraft 根、versions 目录或实例目录都可。
+        /// gameDir 是当前游戏目录（用于判断是否外部来源）；可空。
+        /// 目录里存在 versions 且其中含实例时，优先枚举 versions，不再把该目录本身当作实例。
+        /// </summary>
+        public static List<MigrationSource> ResolveSources(string path, string gameDir = null)
         {
             var result = new List<MigrationSource>();
             if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
@@ -153,45 +166,59 @@ namespace RstcUpdater
                 return result;
             }
 
-            string full = Path.GetFullPath(path).TrimEnd('\\');
-            if (LooksLikeInstance(full))
-            {
-                string name = Path.GetFileName(full);
-                string root = GuessRoot(full);
-                result.Add(new MigrationSource
-                {
-                    Root = root,
-                    Name = name,
-                    Dir = full,
-                    IsExternal = !string.Equals(Path.GetFileName(root), ".minecraft", StringComparison.OrdinalIgnoreCase)
-                });
-                return result;
-            }
-
+            string full = NormalizeDir(path);
             string versions = Path.Combine(full, "versions");
-            string scanDir = Directory.Exists(versions) ? versions : full;
-            if (!Directory.Exists(scanDir))
+            if (Directory.Exists(versions))
             {
-                return result;
+                foreach (string dir in Directory.GetDirectories(versions))
+                {
+                    if (LooksLikeInstance(dir))
+                    {
+                        result.Add(CreateSource(gameDir, full, dir));
+                    }
+                }
             }
 
-            foreach (string dir in Directory.GetDirectories(scanDir))
+            if (result.Count == 0 && !Directory.Exists(versions))
             {
-                if (LooksLikeInstance(dir))
+                // 没有 versions 子目录：可能直接选了 versions 目录，或含多个实例的文件夹。
+                foreach (string dir in Directory.GetDirectories(full))
                 {
-                    string name = Path.GetFileName(dir);
-                    result.Add(new MigrationSource
+                    if (LooksLikeInstance(dir))
                     {
-                        Root = full,
-                        Name = name,
-                        Dir = dir,
-                        IsExternal = !string.Equals(Path.GetFileName(full), ".minecraft", StringComparison.OrdinalIgnoreCase)
-                    });
+                        result.Add(CreateSource(gameDir, full, dir));
+                    }
                 }
+            }
+
+            if (result.Count == 0 && LooksLikeInstance(full))
+            {
+                result.Add(CreateSource(gameDir, full, full));
             }
 
             result.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
             return result;
+        }
+
+        private static MigrationSource CreateSource(string gameDir, string scannedRoot, string instanceDir)
+        {
+            string name = Path.GetFileName(instanceDir);
+            string root = string.Equals(instanceDir, scannedRoot, StringComparison.OrdinalIgnoreCase)
+                ? scannedRoot
+                : GuessRoot(instanceDir);
+            bool external;
+            if (!string.IsNullOrWhiteSpace(gameDir))
+            {
+                string own = NormalizeDir(gameDir);
+                external = !string.Equals(instanceDir, own, StringComparison.OrdinalIgnoreCase) &&
+                           !instanceDir.StartsWith(own + "\\", StringComparison.OrdinalIgnoreCase);
+            }
+            else
+            {
+                external = !string.Equals(Path.GetFileName(root), ".minecraft", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return new MigrationSource { Root = root, Name = name, Dir = instanceDir, IsExternal = external };
         }
 
         public static bool LooksLikeInstance(string dir)
@@ -220,14 +247,24 @@ namespace RstcUpdater
         }
 
         /// <summary>把类别解析成实际源路径（支持 XaeroWaypoints* 多目录）。</summary>
-        private static List<string> ResolvePaths(string instanceDir, Category category, string path)
+        private static List<string> ResolvePaths(string instanceDir, Category category, string path, List<string> errors = null)
         {
             var result = new List<string>();
             if (category.NeedsWildcard && path == "XaeroWaypoints")
             {
                 if (Directory.Exists(instanceDir))
                 {
-                    result.AddRange(Directory.GetDirectories(instanceDir, "XaeroWaypoints*"));
+                    try
+                    {
+                        result.AddRange(Directory.GetDirectories(instanceDir, "XaeroWaypoints*"));
+                    }
+                    catch (Exception ex)
+                    {
+                        if (errors != null)
+                        {
+                            errors.Add("无法列出 " + instanceDir + " 下的 " + path + ": " + ex.Message);
+                        }
+                    }
                 }
 
                 return result;
@@ -242,20 +279,24 @@ namespace RstcUpdater
             return result;
         }
 
-        /// <summary>列出「类别 + 源→目标」文件对（绝对路径）。</summary>
-        private static List<(Category Category, string Src, string Dst)> BuildOperations(MigrationSource source, string targetDir, IEnumerable<Category> categories)
+        /// <summary>列出「类别 + 源→目标」文件对（绝对路径）。sourceDir / targetDir 必须已规范化。</summary>
+        private static List<(Category Category, string Src, string Dst)> BuildOperations(MigrationSource source, string sourceDir, string targetDir, IEnumerable<Category> categories, List<string> errors = null)
         {
+            errors = errors ?? new List<string>();
             var operations = new List<(Category, string, string)>();
             foreach (var category in categories)
             {
                 foreach (string path in category.Paths)
                 {
-                    foreach (string src in ResolvePaths(source.Dir, category, path))
+                    foreach (string src in ResolvePaths(sourceDir, category, path, errors))
                     {
                         if (Directory.Exists(src))
                         {
                             string dstRoot = Path.Combine(targetDir, Path.GetFileName(src));
-                            foreach (string file in SafeEnumerateFiles(src))
+                            var files = new List<string>();
+                            WalkFiles(src, files, errors);
+                            files.Sort(StringComparer.OrdinalIgnoreCase);
+                            foreach (string file in files)
                             {
                                 string rel = file.Substring(src.Length).TrimStart('\\');
                                 operations.Add((category, file, Path.Combine(dstRoot, rel)));
@@ -272,15 +313,50 @@ namespace RstcUpdater
             return operations;
         }
 
-        private static IEnumerable<string> SafeEnumerateFiles(string dir)
+        /// <summary>
+        /// 递归枚举文件：不跟随目录联接/符号链接（避免把外部数据带入或陷入环），
+        /// 任何目录读取失败都记入 errors，不静默当作空目录。
+        /// </summary>
+        private static void WalkFiles(string dir, List<string> files, List<string> errors)
         {
+            string[] entries;
             try
             {
-                return Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).ToList();
+                entries = Directory.GetFileSystemEntries(dir);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                return Enumerable.Empty<string>();
+                errors.Add("无法读取目录 " + dir + ": " + ex.Message);
+                return;
+            }
+
+            foreach (string entry in entries)
+            {
+                FileAttributes attr;
+                try
+                {
+                    attr = File.GetAttributes(entry);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add("无法读取 " + entry + ": " + ex.Message);
+                    continue;
+                }
+
+                if ((attr & FileAttributes.ReparsePoint) != 0)
+                {
+                    errors.Add("来源包含联接/符号链接（未跟随）: " + entry);
+                    continue;
+                }
+
+                if ((attr & FileAttributes.Directory) != 0)
+                {
+                    WalkFiles(entry, files, errors);
+                }
+                else
+                {
+                    files.Add(entry);
+                }
             }
         }
 
@@ -288,26 +364,25 @@ namespace RstcUpdater
         public static List<CategoryStat> Analyze(MigrationSource source, string targetDir, IEnumerable<Category> categories)
         {
             var stats = new List<CategoryStat>();
+            string sourceFull = NormalizeDir(source.Dir);
+            string targetFull = NormalizeDir(targetDir);
             foreach (var category in categories)
             {
                 var stat = new CategoryStat { Category = category };
-                foreach (var op in BuildOperations(source, targetDir, new[] { category }))
+                var errors = new List<string>();
+                foreach (var op in BuildOperations(source, sourceFull, targetFull, new[] { category }, errors))
                 {
                     stat.Files++;
-                    try
-                    {
-                        stat.Bytes += new FileInfo(op.Src).Length;
-                    }
-                    catch (Exception)
-                    {
-                    }
+                    stat.Bytes += SafeLength(op.Src);
 
                     if (File.Exists(op.Dst))
                     {
                         stat.Existing++;
+                        stat.ExistingBytes += SafeLength(op.Dst);
                     }
                 }
 
+                stat.Errors = errors;
                 stats.Add(stat);
             }
 
@@ -349,13 +424,11 @@ namespace RstcUpdater
                     {
                         if (Directory.Exists(full))
                         {
-                            try
+                            var files = new List<string>();
+                            WalkFiles(full, files, new List<string>());
+                            foreach (string file in files)
                             {
-                                total += Directory.EnumerateFiles(full, "*", SearchOption.AllDirectories)
-                                    .Sum(f => new FileInfo(f).Length);
-                            }
-                            catch (Exception)
-                            {
+                                total += SafeLength(file);
                             }
                         }
                         else if (File.Exists(full))
@@ -405,21 +478,8 @@ namespace RstcUpdater
                 Mode = mode,
                 Started = DateTime.Now
             };
-
-            var ops = BuildOperations(source, targetDir, categories);
-            long totalBytes = 0;
-            foreach (var op in ops)
-            {
-                try
-                {
-                    totalBytes += new FileInfo(op.Src).Length;
-                }
-                catch (Exception)
-                {
-                }
-            }
-
             report.Categories = categories.Select(c => new CategoryStat { Category = c }).ToList();
+
             if (!Directory.Exists(source.Dir))
             {
                 report.Message = "源实例不存在: " + source.Dir;
@@ -434,8 +494,10 @@ namespace RstcUpdater
                 return false;
             }
 
-            string sourceFull = Path.GetFullPath(source.Dir).TrimEnd('\\');
-            string targetFull = Path.GetFullPath(targetDir).TrimEnd('\\');
+            // 先规范化（去掉相对路径段、末尾分隔符），之后所有拼路径、备份相对路径和回滚都只用规范化根。
+            string sourceFull = NormalizeDir(source.Dir);
+            string targetFull = NormalizeDir(targetDir);
+            report.TargetDir = targetFull;
             if (string.Equals(sourceFull, targetFull, StringComparison.OrdinalIgnoreCase) ||
                 sourceFull.StartsWith(targetFull + "\\", StringComparison.OrdinalIgnoreCase) ||
                 targetFull.StartsWith(sourceFull + "\\", StringComparison.OrdinalIgnoreCase))
@@ -443,6 +505,22 @@ namespace RstcUpdater
                 report.Message = "源与目标目录重叠，已拒绝迁移: " + sourceFull + " -> " + targetFull;
                 FinishReport(report, false);
                 return false;
+            }
+
+            var buildErrors = new List<string>();
+            var ops = BuildOperations(source, sourceFull, targetFull, categories, buildErrors);
+            if (buildErrors.Count > 0)
+            {
+                report.Message = "无法完整读取来源目录，未写入任何文件: " + string.Join("; ", buildErrors.Take(3)) +
+                                 (buildErrors.Count > 3 ? " 等 " + buildErrors.Count + " 项" : "");
+                FinishReport(report, false);
+                return false;
+            }
+
+            long totalBytes = 0;
+            foreach (var op in ops)
+            {
+                totalBytes += SafeLength(op.Src);
             }
 
             List<(Category Category, string Src, string Dst)> conflicts = null;
@@ -468,7 +546,7 @@ namespace RstcUpdater
             var createdDirs = new List<string>();
             long bytesDone = 0;
             int filesDone = 0;
-            var failures = new List<string>();
+            var verifyFailures = new List<string>();
 
             try
             {
@@ -510,15 +588,26 @@ namespace RstcUpdater
                             continue;
                         }
 
-                        string rel = op.Dst.Substring(targetFull.Length).TrimStart('\\');
+                        if (mode == ConflictMode.Abort)
+                        {
+                            // 预扫描之后目标又出现了同名文件：中止模式绝不覆盖，直接走失败回滚。
+                            throw new IOException("目标出现了新的同名文件: " + RelativeTo(targetFull, op.Dst) + "（中止模式不覆盖）");
+                        }
+
+                        string rel = RelativeTo(targetFull, op.Dst);
                         string backup = Path.Combine(backupRoot, "files", rel);
                         Directory.CreateDirectory(Path.GetDirectoryName(backup) ?? Path.Combine(backupRoot, "files"));
                         File.Copy(op.Dst, backup, true);
                         report.BackedUp++;
                         stat.BackedUp++;
                     }
+                    else
+                    {
+                        // 先登记再写：写到一半失败或被取消时，回滚才知道要删掉这个半成品。
+                        createdFiles.Add(op.Dst);
+                    }
 
-                    CopyFile(op.Src, op.Dst, ref bytesDone, totalBytes, filesDone, ops.Count, progress);
+                    CopyFile(op.Src, op.Dst, ref bytesDone, totalBytes, filesDone, ops.Count, progress, cancelled);
 
                     bool verified = VerifyCopy(op.Src, op.Dst);
                     if (verified)
@@ -530,12 +619,7 @@ namespace RstcUpdater
                     {
                         report.VerifyFailed++;
                         stat.VerifyFailed++;
-                        failures.Add(Path.GetFileName(op.Dst));
-                    }
-
-                    if (!existed)
-                    {
-                        createdFiles.Add(op.Dst);
+                        verifyFailures.Add(RelativeTo(targetFull, op.Dst));
                     }
 
                     stat.Files++;
@@ -545,40 +629,69 @@ namespace RstcUpdater
                     filesDone++;
                 }
 
+                if (report.VerifyFailed > 0)
+                {
+                    // 校验失败不算成功：抛出后统一回滚，绝不打印 PASS / 完成卡。
+                    throw new IOException("写入后校验失败 " + report.VerifyFailed + " 个文件（" +
+                                          string.Join(", ", verifyFailures.Take(3)) + "）");
+                }
+
                 report.Message = BuildSummary(report);
                 FinishReport(report, true);
                 return true;
             }
             catch (OperationCanceledException)
             {
-                int restored = RestoreFromBackup(backupRoot, targetFull);
-                int removed = RemoveCreated(createdFiles);
-                RemoveEmptyDirs(createdDirs, targetFull);
                 report.Cancelled = true;
-                report.Message = "迁移已取消并回滚（恢复 " + restored + " 个被覆盖文件，删除 " + removed + " 个新建文件）";
+                RollBack(report, backupRoot, targetFull, createdFiles, createdDirs);
+                report.Message = "迁移已取消；" + RollbackText(report);
                 FinishReport(report, false);
                 return false;
             }
             catch (Exception ex)
             {
-                int restored = RestoreFromBackup(backupRoot, targetFull);
-                int removed = RemoveCreated(createdFiles);
-                RemoveEmptyDirs(createdDirs, targetFull);
-                report.Message = "迁移失败: " + ex.GetType().Name + ": " + ex.Message +
-                                 "；已回滚（恢复 " + restored + " 个被覆盖文件，删除 " + removed + " 个新建文件）";
+                report.Failed = true;
+                RollBack(report, backupRoot, targetFull, createdFiles, createdDirs);
+                report.Message = "迁移失败: " + ex.GetType().Name + ": " + ex.Message + "；" + RollbackText(report);
                 if (Directory.Exists(backupRoot))
                 {
                     report.Message += "；备份保留在 " + backupRoot;
                 }
 
-                report.Failed = true;
                 FinishReport(report, false);
                 return false;
             }
         }
 
+        private static void RollBack(MigrationReport report, string backupRoot, string targetFull, List<string> createdFiles, List<string> createdDirs)
+        {
+            var failures = new List<string>();
+            report.RollbackRestored = RestoreFromBackup(backupRoot, targetFull, failures);
+            report.RollbackRemoved = RemoveCreated(createdFiles, failures);
+            RemoveEmptyDirs(createdDirs, targetFull);
+            report.RollbackFailed = failures;
+            // 只有“备份过的全部恢复 + 没有任何失败项”才敢说已回滚。
+            report.RolledBack = report.RollbackRestored == report.BackedUp && failures.Count == 0;
+        }
+
+        private static string RollbackText(MigrationReport report)
+        {
+            if (report.RolledBack)
+            {
+                return "已回滚（恢复 " + report.RollbackRestored + " 个被覆盖文件，删除 " + report.RollbackRemoved + " 个新建文件）";
+            }
+
+            string detail = report.RollbackFailed.Count > 0
+                ? "，失败 " + report.RollbackFailed.Count + " 项: " + string.Join("; ", report.RollbackFailed.Take(3))
+                : report.RollbackRestored < report.BackedUp
+                    ? "，" + (report.BackedUp - report.RollbackRestored) + " 个备份文件缺失或未能恢复"
+                    : "";
+            return "回滚未完全成功（已恢复 " + report.RollbackRestored + "/" + report.BackedUp + " 个被覆盖文件，已删除 " +
+                   report.RollbackRemoved + " 个新建文件" + detail + "）；请按备份目录人工核对";
+        }
+
         private static void CopyFile(string src, string dst, ref long bytesDone, long totalBytes, int filesDone, int filesTotal,
-            Action<long, long, int, int, string> progress)
+            Action<long, long, int, int, string> progress, Func<bool> cancelled)
         {
             const int bufferSize = 1024 * 1024;
             var buffer = new byte[bufferSize];
@@ -588,6 +701,11 @@ namespace RstcUpdater
                 int read;
                 while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
                 {
+                    if (cancelled != null && cancelled())
+                    {
+                        throw new OperationCanceledException();
+                    }
+
                     output.Write(buffer, 0, read);
                     bytesDone += read;
                     progress?.Invoke(bytesDone, totalBytes, filesDone, filesTotal, Path.GetFileName(dst));
@@ -607,6 +725,12 @@ namespace RstcUpdater
         {
             try
             {
+                // 仅测试用：强制校验失败，验证“校验失败不能当成功”的失败路径（RSTC_TEST_FORCE_VERIFY_FAIL=1）。
+                if (Environment.GetEnvironmentVariable("RSTC_TEST_FORCE_VERIFY_FAIL") == "1")
+                {
+                    return false;
+                }
+
                 long srcLength = new FileInfo(src).Length;
                 long dstLength = new FileInfo(dst).Length;
                 if (srcLength != dstLength)
@@ -712,6 +836,10 @@ namespace RstcUpdater
                         ["mode"] = report.Mode.ToString(),
                         ["success"] = success,
                         ["cancelled"] = report.Cancelled,
+                        ["rolledBack"] = report.RolledBack,
+                        ["rollbackRestored"] = report.RollbackRestored,
+                        ["rollbackRemoved"] = report.RollbackRemoved,
+                        ["rollbackFailed"] = report.RollbackFailed.Count,
                         ["files"] = report.Files,
                         ["bytes"] = report.Bytes,
                         ["skippedIdentical"] = report.SkippedIdentical,
@@ -740,23 +868,35 @@ namespace RstcUpdater
                     File.WriteAllText(report.ReportPath, root.ToJsonString(), new UTF8Encoding(false));
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 report.ReportPath = null;
+                report.ReportError = ex.GetType().Name + ": " + ex.Message;
             }
         }
 
-        /// <summary>迁移失败时从备份恢复被覆盖文件；返回恢复数量。</summary>
-        private static int RestoreFromBackup(string backupRoot, string target)
+        /// <summary>迁移失败时从备份恢复被覆盖文件；返回恢复数量，失败项记入 failures。</summary>
+        private static int RestoreFromBackup(string backupRoot, string target, List<string> failures)
         {
-            if (string.IsNullOrEmpty(backupRoot) || !Directory.Exists(Path.Combine(backupRoot, "files")))
+            string filesRoot = string.IsNullOrEmpty(backupRoot) ? null : Path.Combine(backupRoot, "files");
+            if (filesRoot == null || !Directory.Exists(filesRoot))
             {
                 return 0;
             }
 
             int restored = 0;
-            string filesRoot = Path.Combine(backupRoot, "files");
-            foreach (string backupFile in Directory.EnumerateFiles(filesRoot, "*", SearchOption.AllDirectories))
+            List<string> backupFiles;
+            try
+            {
+                backupFiles = Directory.EnumerateFiles(filesRoot, "*", SearchOption.AllDirectories).ToList();
+            }
+            catch (Exception ex)
+            {
+                failures.Add("无法枚举备份目录: " + ex.Message);
+                return 0;
+            }
+
+            foreach (string backupFile in backupFiles)
             {
                 string rel = backupFile.Substring(filesRoot.Length).TrimStart('\\');
                 string dst = Path.Combine(target, rel);
@@ -771,15 +911,16 @@ namespace RstcUpdater
                     File.Copy(backupFile, dst, true);
                     restored++;
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    failures.Add("恢复 " + rel + " 失败: " + ex.Message);
                 }
             }
 
             return restored;
         }
 
-        private static int RemoveCreated(List<string> createdFiles)
+        private static int RemoveCreated(List<string> createdFiles, List<string> failures)
         {
             int removed = 0;
             foreach (string file in createdFiles)
@@ -793,12 +934,40 @@ namespace RstcUpdater
                         removed++;
                     }
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    failures.Add("删除新建文件 " + Path.GetFileName(file) + " 失败: " + ex.Message);
                 }
             }
 
             return removed;
+        }
+
+        /// <summary>把绝对路径规范化为不带末尾分隔符的完整路径（保留盘符根）。</summary>
+        internal static string NormalizeDir(string dir)
+        {
+            string full = Path.GetFullPath(dir);
+            string root = Path.GetPathRoot(full) ?? "";
+            while (full.Length > root.Length &&
+                   (full.EndsWith("\\", StringComparison.Ordinal) || full.EndsWith("/", StringComparison.Ordinal)))
+            {
+                full = full.Substring(0, full.Length - 1);
+            }
+
+            return full;
+        }
+
+        /// <summary>取相对路径；若文件不在 root 之下则抛异常（不静默算错）。</summary>
+        private static string RelativeTo(string root, string file)
+        {
+            if (file.Length > root.Length &&
+                file.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
+                (file[root.Length] == '\\' || file[root.Length] == '/'))
+            {
+                return file.Substring(root.Length).TrimStart('\\', '/');
+            }
+
+            throw new IOException("路径不在预期目录内: " + file);
         }
 
         private static void RemoveEmptyDirs(List<string> createdDirs, string target)

@@ -74,7 +74,19 @@ namespace RstcUpdater
 
             // 输入被重定向（< nul、管道）时 Console.KeyAvailable 会抛异常，退回顺序模式。
             bool interactive = !ScriptMode && !Console.IsOutputRedirected && !Console.IsInputRedirected;
+            Tui.CancelRequested = false;
             bool tui = interactive && Tui.Enter();
+            // 非 TUI（顺序模式/脚本）也接管 Ctrl+C：只置位，让迁移/安装有机会回滚，而不是直接杀进程。
+            ConsoleCancelEventHandler plainCancel = null;
+            if (!tui)
+            {
+                plainCancel = (sender, e) =>
+                {
+                    e.Cancel = true;
+                    Tui.CancelRequested = true;
+                };
+                Console.CancelKeyPress += plainCancel;
+            }
             var menuChoices = new[]
             {
                 "安装到新目录",
@@ -184,8 +196,13 @@ namespace RstcUpdater
                             gameDir = Settings(config, gameDir);
                             break;
                         case "退出":
-                            config.LastGameDir = gameDir;
-                            config.Save();
+                            {
+                                // 各流程会自行 Load/Save 配置（LastMigrateSource、代理、镜像等）：
+                                // 这里重新读最新文件再只改 LastGameDir，避免用开头加载的旧快照覆盖掉它们。
+                                AppConfig latest = AppConfig.Load();
+                                latest.LastGameDir = gameDir;
+                                latest.Save();
+                            }
                             return 0;
                     }
                 }
@@ -200,7 +217,7 @@ namespace RstcUpdater
                 }
 
                 // Ctrl+C 已经中断了当前操作：直接退出菜单，不再要求多按一次键。
-                if (tui && Tui.CancelRequested)
+                if (Tui.CancelRequested)
                 {
                     return 0;
                 }
@@ -222,6 +239,12 @@ namespace RstcUpdater
             }
             finally
             {
+                if (plainCancel != null)
+                {
+                    Console.CancelKeyPress -= plainCancel;
+                }
+
+                Tui.CancelRequested = false;
                 if (tui)
                 {
                     Tui.Leave();
@@ -754,6 +777,204 @@ namespace RstcUpdater
             return result;
         }
 
+        /// <summary>
+        /// 可勾选列表（方向键移动、空格勾选、Enter 确认、Esc/B 取消）。
+        /// 与 SelectPrompt 同一套配色；取消返回 null，已确认返回勾选项（可为空列表）。
+        /// 脚本模式：一行逗号分隔的选项（空行/"无" = 一项都不勾）；"b"/"返回" = 取消。
+        /// </summary>
+        private static List<string> MultiSelectPrompt(string title, IReadOnlyList<string> choices)
+        {
+            if (ScriptMode)
+            {
+                string answer = NextScript(title).Trim();
+                if (answer == "b" || answer == "返回")
+                {
+                    return null;
+                }
+
+                var picked = new List<string>();
+                if (answer.Length == 0 || answer == "无")
+                {
+                    return picked;
+                }
+
+                foreach (string part in answer.Split(','))
+                {
+                    string token = part.Trim();
+                    if (token.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    string match = choices.FirstOrDefault(c => string.Equals(c, token, StringComparison.OrdinalIgnoreCase));
+                    if (match == null)
+                    {
+                        throw new FlowFailureException(2, "菜单脚本选择不在选项内: " + token + "（" + title + "）");
+                    }
+
+                    if (!picked.Contains(match))
+                    {
+                        picked.Add(match);
+                    }
+                }
+
+                return picked;
+            }
+
+            if (Console.IsInputRedirected)
+            {
+                // 无交互终端：输入编号（逗号分隔），直接回车 = 一项都不勾，b = 取消。
+                Ui.Card(title, choices.Select((c, i) => ((i + 1).ToString(), c)).ToList());
+                while (true)
+                {
+                    Console.Write("  输入要勾选的编号（逗号分隔，直接回车 = 全不选，b = 取消）: ");
+                    string line = ReadLineSafe();
+                    if (line == null)
+                    {
+                        return null;
+                    }
+
+                    string trimmed = line.Trim();
+                    if (trimmed == "b" || trimmed == "B" || trimmed == "返回")
+                    {
+                        return null;
+                    }
+
+                    if (trimmed.Length == 0)
+                    {
+                        return new List<string>();
+                    }
+
+                    var picked = new List<string>();
+                    bool bad = false;
+                    foreach (string part in trimmed.Split(','))
+                    {
+                        int number;
+                        if (!int.TryParse(part.Trim(), out number) || number < 1 || number > choices.Count)
+                        {
+                            bad = true;
+                            break;
+                        }
+
+                        if (!picked.Contains(choices[number - 1]))
+                        {
+                            picked.Add(choices[number - 1]);
+                        }
+                    }
+
+                    if (!bad)
+                    {
+                        return picked;
+                    }
+
+                    Console.WriteLine("  请输入 1-" + choices.Count + " 的编号，用逗号分隔");
+                }
+            }
+
+            if (choices.Count == 0)
+            {
+                return new List<string>();
+            }
+
+            int selected = 0;
+            var marked = new HashSet<int>();
+            int top;
+            try
+            {
+                top = Console.CursorTop;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.Write("▌ ");
+            Console.ResetColor();
+            Console.ForegroundColor = ConsoleColor.Gray;
+            Console.WriteLine(title);
+            Console.ResetColor();
+
+            try
+            {
+                while (true)
+                {
+                    int viewport = Math.Min(choices.Count, 10);
+                    int first = 0;
+                    if (selected >= viewport)
+                    {
+                        first = selected - viewport + 1;
+                    }
+
+                    for (int row = 0; row < viewport; row++)
+                    {
+                        int i = first + row;
+                        MenuSetCursor(0, top + 1 + row);
+                        bool on = marked.Contains(i);
+                        if (i == selected)
+                        {
+                            Console.BackgroundColor = ConsoleColor.Red;
+                            Console.ForegroundColor = ConsoleColor.White;
+                            Console.Write((on ? "  [x] " : "  [ ] ") + choices[i]);
+                            Console.ResetColor();
+                        }
+                        else
+                        {
+                            Console.ForegroundColor = on ? ConsoleColor.White : ConsoleColor.Gray;
+                            Console.Write((on ? "  [x] " : "  [ ] ") + choices[i]);
+                            Console.ResetColor();
+                        }
+
+                        Console.Write("\x1b[K");
+                    }
+
+                    MenuSetCursor(0, top + 1 + viewport);
+                    Console.ForegroundColor = ConsoleColor.DarkGray;
+                    Console.Write("  ↑↓ 移动  空格 勾选  Enter 确认  Esc/B 取消（已选 " + marked.Count + " 项" +
+                                  (choices.Count > viewport ? "，第 " + (first + 1) + "-" + (first + viewport) + " / " + choices.Count + " 项" : "") + "）");
+                    Console.ResetColor();
+                    Console.Write("\x1b[K");
+
+                    ConsoleKeyInfo key = Console.ReadKey(true);
+                    if (Tui.CancelRequested || key.KeyChar == '\u0003')
+                    {
+                        Console.WriteLine();
+                        return null;
+                    }
+
+                    if (key.Key == ConsoleKey.UpArrow)
+                    {
+                        selected = (selected - 1 + choices.Count) % choices.Count;
+                    }
+                    else if (key.Key == ConsoleKey.DownArrow)
+                    {
+                        selected = (selected + 1) % choices.Count;
+                    }
+                    else if (key.Key == ConsoleKey.Spacebar)
+                    {
+                        if (!marked.Remove(selected))
+                        {
+                            marked.Add(selected);
+                        }
+                    }
+                    else if (key.Key == ConsoleKey.Enter)
+                    {
+                        Console.WriteLine();
+                        return marked.OrderBy(i => i).Select(i => choices[i]).ToList();
+                    }
+                    else if (key.Key == ConsoleKey.Escape || key.KeyChar == 'b' || key.KeyChar == 'B')
+                    {
+                        Console.WriteLine();
+                        return null;
+                    }
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
         private static bool ConfirmPrompt(string message, bool defaultValue)
         {
             if (!ScriptMode)
@@ -914,6 +1135,7 @@ namespace RstcUpdater
                 string quickName = NextInstanceName(quickDir, "红石镇客户端");
                 ApplySavedMirror(config);
                 Environment.SetEnvironmentVariable("RSTC_RELEASE_CHANNEL", "");
+                var leftovers = FindIncompleteInstallations(quickDir);
                 Ui.Step(2, 2, "确认安装");
                 Ui.Card("快速安装", new[]
                 {
@@ -923,6 +1145,11 @@ namespace RstcUpdater
                     ("下载源", Markup.Escape(DescribeMirror(config))),
                     ("说明", "要改实例名或来源，请用「自定义安装」")
                 });
+                if (leftovers.Count > 0)
+                {
+                    Ui.Note("发现上次未完成的安装目录：" + string.Join("、", leftovers) + "。快速安装不会动它们，会另用新名字 " + quickName + "；要清理旧目录请用「自定义安装」。");
+                }
+
                 if (!ConfirmPrompt("开始安装？", true))
                 {
                     return gameDir;
@@ -958,7 +1185,46 @@ namespace RstcUpdater
 
                 if (Directory.Exists(Path.Combine(dir, "versions", name)))
                 {
-                    Ui.Note("同名实例已存在，请换一个名字，或使用「更新现有实例」", true);
+                    if (!Installer.IsIncompleteInstallation(dir, name))
+                    {
+                        Ui.Note("同名实例已存在，请换一个名字，或使用「更新现有实例」", true);
+                        continue;
+                    }
+
+                    string leftoverDir = Path.Combine(dir, "versions", name);
+                    Ui.Note("检测到上次未完成的安装：" + name + "（缺少完成标记 RSTC_version.txt，可能是上次安装中断或失败留下的）");
+                    string howToFix = SelectPrompt("如何处理这个未完成的实例目录？", new[]
+                    {
+                        "删除这个未完成的目录，继续用这个实例名安装",
+                        "保留它，换个实例名",
+                        "返回菜单"
+                    });
+                    if (howToFix == null || howToFix == "返回菜单")
+                    {
+                        return gameDir;
+                    }
+
+                    if (howToFix.StartsWith("删除", StringComparison.Ordinal))
+                    {
+                        Ui.Card("清理未完成的实例", new[]
+                        {
+                            ("目录", Markup.Escape(leftoverDir)),
+                            ("提醒", "只用于这个未装完的实例；目录内所有文件都会永久删除，不进备份")
+                        });
+                        if (ConfirmPrompt("确认删除这个未完成的目录？", false))
+                        {
+                            string deleteError = Installer.DeleteIncompleteInstallation(dir, name);
+                            if (deleteError != null)
+                            {
+                                Ui.Note("删除失败：" + deleteError + "。请关闭占用该目录的程序后重试，或换个实例名。", true);
+                                continue;
+                            }
+
+                            Ui.Note("已删除未完成的实例目录 " + name + "，继续安装。");
+                            break;
+                        }
+                    }
+
                     continue;
                 }
 
@@ -1110,7 +1376,15 @@ namespace RstcUpdater
 
             if (Directory.Exists(Path.Combine(dir, "versions", name)))
             {
-                AnsiConsole.MarkupLine("[red]同名实例已存在，请换一个名字，或使用「更新现有实例」[/]");
+                if (Installer.IsIncompleteInstallation(dir, name))
+                {
+                    AnsiConsole.MarkupLine("[red]上次安装未完成（缺少 RSTC_version.txt）: " + Markup.Escape(Path.Combine(dir, "versions", name)) + "；请删除该目录后重试，或在交互菜单的「安装到新目录」里清理[/]");
+                }
+                else
+                {
+                    AnsiConsole.MarkupLine("[red]同名实例已存在，请换一个名字，或使用「更新现有实例」[/]");
+                }
+
                 return gameDir;
             }
 
@@ -1388,10 +1662,63 @@ namespace RstcUpdater
 
             Ui.Step(3, 3, "确认并执行");
             var keep = new List<string>();
+            long plannedDeleteBytes = 0;
+            foreach (string rel in prepared.Plan.Deletes)
+            {
+                try
+                {
+                    string full = Path.Combine(gameDir, "versions", instance, rel.Replace('/', Path.DirectorySeparatorChar));
+                    var info = new FileInfo(full);
+                    if (info.Exists)
+                    {
+                        plannedDeleteBytes += info.Length;
+                    }
+                }
+                catch (Exception)
+                {
+                    // 统计失败不影响计划：按 0 字节显示，真正删除仍走备份 + 校验。
+                }
+            }
+
+            Ui.Card("更新计划", new[]
+            {
+                ("写入", prepared.Plan.Writes.Count + " 个（新增 " + prepared.Plan.NewFiles.Count + "，覆盖 " + prepared.Plan.Overwrites.Count + "）"),
+                ("内容未变", prepared.Plan.Reused + " 个（不重写）"),
+                ("包内不带", prepared.Plan.Deletes.Count + " 个本地文件，共 " + FileSizeText(plannedDeleteBytes)),
+                ("受保护", "存档、截图、日志、设置等不会被删除"),
+                ("同名冲突", prepared.Plan.Conflicts.Count + " 个（options.txt / servers.dat 另行确认）")
+            });
+
+            var toDelete = new List<string>();
             if (prepared.Plan.Deletes.Count > 0)
             {
-                var chosen = MultiPrompt("[yellow]勾选要「保留」的文件（不选则删除）[/]", prepared.Plan.Deletes);
-                keep.AddRange(chosen);
+                Ui.Note("以下文件不在新整合包中，可能是旧版本遗留，也可能是你自己添加的。默认全部保留，只有勾选的文件才会删除。");
+                var chosen = MultiSelectPrompt("勾选要在更新时删除的本地文件（不勾选 = 全部保留）", prepared.Plan.Deletes);
+                if (chosen == null)
+                {
+                    UpdaterFlow.CleanupZip(prepared);
+                    return;
+                }
+
+                toDelete.AddRange(chosen);
+                keep.AddRange(prepared.Plan.Deletes.Where(d => !chosen.Contains(d)));
+            }
+
+            long deleteBytes = 0;
+            foreach (string rel in toDelete)
+            {
+                try
+                {
+                    string full = Path.Combine(gameDir, "versions", instance, rel.Replace('/', Path.DirectorySeparatorChar));
+                    var info = new FileInfo(full);
+                    if (info.Exists)
+                    {
+                        deleteBytes += info.Length;
+                    }
+                }
+                catch (Exception)
+                {
+                }
             }
 
             string optionsMode = "keep";
@@ -1399,16 +1726,39 @@ namespace RstcUpdater
             if (prepared.Plan.Conflicts.Any(c => string.Equals(c, "options.txt", StringComparison.OrdinalIgnoreCase)))
             {
                 string pick = SelectPrompt("options.txt 与包内不同，采用哪个？", new[] { "保留我的", "用包里的" });
+                if (pick == null)
+                {
+                    UpdaterFlow.CleanupZip(prepared);
+                    return;
+                }
+
                 optionsMode = pick == "用包里的" ? "pack" : "keep";
             }
 
             if (prepared.Plan.Conflicts.Any(c => string.Equals(c, "servers.dat", StringComparison.OrdinalIgnoreCase)))
             {
                 string pick = SelectPrompt("servers.dat 与包内不同，采用哪个？", new[] { "保留我的", "用包里的" });
+                if (pick == null)
+                {
+                    UpdaterFlow.CleanupZip(prepared);
+                    return;
+                }
+
                 serversMode = pick == "用包里的" ? "pack" : "keep";
             }
 
-            if (!ConfirmPrompt("确认执行更新？", true))
+            Ui.Card("更新确认", new[]
+            {
+                ("保留不动", prepared.Plan.Deletes.Count - toDelete.Count + " 个本地文件" + (toDelete.Count == 0 ? "（全部保留）" : "")),
+                ("将被删除", toDelete.Count == 0 ? "无" : toDelete.Count + " 个，共 " + FileSizeText(deleteBytes)),
+                ("删除前", toDelete.Count == 0 ? "无文件删除" : "先备份到 rstc-backup，失败时回滚"),
+                ("options.txt", optionsMode == "pack" ? "采用包内版本" : "保留本地版本"),
+                ("servers.dat", serversMode == "pack" ? "采用包内版本" : "保留本地版本")
+            });
+
+            string confirmMessage = "确认执行更新？" +
+                (toDelete.Count == 0 ? "不会删除本地文件" : "将删除 " + toDelete.Count + " 个本地文件（" + FileSizeText(deleteBytes) + "）");
+            if (!ConfirmPrompt(confirmMessage, toDelete.Count == 0))
             {
                 UpdaterFlow.CleanupZip(prepared);
                 return;
@@ -1419,6 +1769,21 @@ namespace RstcUpdater
             {
                 AnsiConsole.MarkupLine("[red]更新失败（exit " + code + "）[/]");
             }
+        }
+
+        private static string FileSizeText(long bytes)
+        {
+            if (bytes < 1024)
+            {
+                return bytes + " B";
+            }
+
+            if (bytes < 1048576)
+            {
+                return (bytes / 1024.0).ToString("F1") + " KiB";
+            }
+
+            return (bytes / 1048576.0).ToString("F1") + " MiB";
         }
 
         private static void MigrateAction(string gameDir)
@@ -1463,7 +1828,7 @@ namespace RstcUpdater
             string lastSource = config.LastMigrateSource;
             if (!string.IsNullOrWhiteSpace(lastSource) && Directory.Exists(lastSource))
             {
-                foreach (var item in Migration.ResolveSources(lastSource))
+                foreach (var item in Migration.ResolveSources(lastSource, gameDir))
                 {
                     if (!SamePath(item.Dir, targetDir) && !candidates.Any(c => SamePath(c.Dir, item.Dir)))
                     {
@@ -1472,7 +1837,8 @@ namespace RstcUpdater
                 }
             }
 
-            var labels = candidates.Select(c => c.IsExternal ? "外部: " + c.Name + " — " + c.Dir : c.Name).ToList();
+            // 标签必须带路径：两个同名实例（或外部与本地各一个）不能共用一行文字，否则会把来源选错。
+            var labels = candidates.Select(c => (c.IsExternal ? "外部: " : "") + c.Name + " — " + c.Dir).ToList();
             const string browseLabel = "浏览文件夹…";
             const string manualLabel = "手动输入路径…";
             labels.Add(browseLabel);
@@ -1489,16 +1855,17 @@ namespace RstcUpdater
             if (picked == browseLabel)
             {
                 string folder = NativePicker.PickFolder(gameDir);
-                source = ChooseSourceFromPath(folder, targetDir);
+                source = ChooseSourceFromPath(folder, targetDir, gameDir);
             }
             else if (picked == manualLabel)
             {
                 string path = TextPromptInput("输入旧 .minecraft 或实例目录（b 返回）:", null, false);
-                source = ChooseSourceFromPath(path, targetDir);
+                source = ChooseSourceFromPath(path, targetDir, gameDir);
             }
             else
             {
-                source = candidates[labels.IndexOf(picked)];
+                int pickedIndex = labels.IndexOf(picked);
+                source = pickedIndex >= 0 && pickedIndex < candidates.Count ? candidates[pickedIndex] : null;
             }
 
             if (source == null)
@@ -1517,6 +1884,19 @@ namespace RstcUpdater
 
             Ui.Step(3, 4, "迁移内容与同名文件");
             var stats = Migration.Analyze(source, targetDir, Migration.Categories);
+            var scanErrors = stats.SelectMany(s => s.Errors).ToList();
+            if (scanErrors.Count > 0)
+            {
+                // 扫描出错时不能把“读不到”当成“没有文件”继续迁移：先停下，原样保留来源与目标。
+                Ui.Note("有 " + scanErrors.Count + " 项内容无法读取或属于联接/符号链接，未写入任何文件：", true);
+                foreach (var error in scanErrors.Take(3))
+                {
+                    Ui.Note(error);
+                }
+
+                return;
+            }
+
             var categoryLabels = stats.Select(s => ScriptMode
                 ? s.Category.Name
                 : s.Category.Name + " · " + s.Files + " 文件 / " + (s.Bytes / 1048576.0).ToString("F1") + " MiB" +
@@ -1604,6 +1984,7 @@ namespace RstcUpdater
 
             Ui.Step(4, 4, "确认并迁移");
             string modeText = mode == ConflictMode.Backup ? "覆盖前备份" : mode == ConflictMode.Skip ? "跳过同名" : "发现同名就停止";
+            long backupBytes = mode == ConflictMode.Backup ? chosenStats.Sum(s => s.ExistingBytes) : 0;
             Ui.Card("迁移确认", new[]
             {
                 ("来源", Markup.Escape(source.IsExternal ? source.Name + "（外部目录）" : source.Name)),
@@ -1612,9 +1993,10 @@ namespace RstcUpdater
                 ("类别", Markup.Escape(string.Join("、", chosen.Select(c => c.Name)))),
                 ("文件数", files + " 个"),
                 ("预计大小", (bytes / 1048576.0).ToString("F1") + " MiB"),
-                ("同名文件", conflicts > 0 ? "[yellow]" + conflicts + " 个（" + modeText + "）[/]" : "无")
+                ("同名文件", conflicts > 0 ? "[yellow]" + conflicts + " 个（" + modeText + "）[/]" : "无"),
+                ("备份占用", backupBytes > 0 ? (backupBytes / 1048576.0).ToString("F1") + " MiB（先备份再覆盖）" : "无")
             });
-            if (!CheckFreeSpace(targetDir, bytes))
+            if (!CheckFreeSpace(targetDir, bytes + backupBytes))
             {
                 return;
             }
@@ -1632,6 +2014,11 @@ namespace RstcUpdater
                     () => Tui.CancelRequested,
                     (done, total, doneFiles, totalFiles, current) =>
                     {
+                        if (ScriptMode || Console.IsOutputRedirected)
+                        {
+                            return;
+                        }
+
                         long now = watch.ElapsedMilliseconds;
                         if (now - lastPaint < 80)
                         {
@@ -1653,6 +2040,7 @@ namespace RstcUpdater
                         ("大小", (report.Bytes / 1048576.0).ToString("F1") + " MiB"),
                         ("耗时", report.Elapsed),
                         ("跳过", (report.SkippedIdentical + report.SkippedExisting) + " 个"),
+                        ("校验", report.Verified + " / " + report.Files + " 个通过（≤8 MiB 比 SHA-256，大文件比大小）"),
                         ("备份", report.BackedUp > 0 ? report.BackedUp + " 个 / rstc-backup/migrate_*" : "无")
                     });
                     Ui.Note("来源实例未改动；迁移报告：" + (report.ReportPath ?? "未写入"));
@@ -1661,16 +2049,22 @@ namespace RstcUpdater
                 {
                     Ui.Card("迁移已取消", new[]
                     {
-                        ("说明", "已回滚本次写入"),
+                        ("说明", report.RolledBack ? "已回滚本次写入" : "回滚未完全成功"),
                         ("处理", Markup.Escape(report.Message ?? ""))
                     });
+                    if (!report.RolledBack && !string.IsNullOrEmpty(report.BackupRoot) && Directory.Exists(report.BackupRoot))
+                    {
+                        Ui.Note("备份保留在：" + report.BackupRoot);
+                    }
                 }
                 else
                 {
                     Ui.Card("迁移未完成", new[]
                     {
                         ("原因", Markup.Escape(report.Message ?? "未知")),
-                        ("处理", "目标实例已按备份回滚，来源实例未改动")
+                        ("处理", report.RolledBack
+                            ? "已回滚本次写入，来源实例未改动；目标实例保持迁移前状态"
+                            : "回滚未完全成功：请勿启动目标实例，按备份目录人工核对")
                     });
                     if (!string.IsNullOrEmpty(report.BackupRoot) && Directory.Exists(report.BackupRoot))
                     {
@@ -1690,14 +2084,14 @@ namespace RstcUpdater
         }
 
         /// <summary>把用户给的路径解析成唯一的旧实例；多实例时再让用户选。</summary>
-        private static MigrationSource ChooseSourceFromPath(string path, string targetDir)
+        private static MigrationSource ChooseSourceFromPath(string path, string targetDir, string gameDir)
         {
             if (string.IsNullOrWhiteSpace(path))
             {
                 return null;
             }
 
-            var resolved = Migration.ResolveSources(path);
+            var resolved = Migration.ResolveSources(path, gameDir);
             if (resolved.Count == 0)
             {
                 Ui.Note("该路径下没有找到可迁移实例（需包含 options.txt、mods 或 saves）。", true);
@@ -1716,7 +2110,7 @@ namespace RstcUpdater
                 return resolved[0];
             }
 
-            var labels = resolved.Select(s => s.Name + " — " + s.Dir).ToList();
+            var labels = resolved.Select(s => (s.IsExternal ? "外部: " : "") + s.Name + " — " + s.Dir).ToList();
             string picked = SelectPrompt("该目录下有多个实例，选择来源:", labels);
             return picked == null ? null : resolved[labels.IndexOf(picked)];
         }
@@ -2150,6 +2544,39 @@ namespace RstcUpdater
             Ui.Note(NetworkConfig.ProxyUrl.Length == 0
                 ? "已关闭代理（直连，不再使用系统代理）"
                 : "代理已设置并保存：" + NetworkConfig.ProxyUrl);
+        }
+
+        /// <summary>上次安装中断/失败留下的未完成实例目录名（供快速安装提示、自定义安装清理）。</summary>
+        private static List<string> FindIncompleteInstallations(string gameDir)
+        {
+            var result = new List<string>();
+            try
+            {
+                if (string.IsNullOrEmpty(gameDir))
+                {
+                    return result;
+                }
+
+                string versionsDir = Path.Combine(gameDir, "versions");
+                if (!Directory.Exists(versionsDir))
+                {
+                    return result;
+                }
+
+                foreach (string dir in Directory.GetDirectories(versionsDir))
+                {
+                    string leaf = Path.GetFileName(dir);
+                    if (Installer.IsIncompleteInstallation(gameDir, leaf))
+                    {
+                        result.Add(leaf);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            return result;
         }
 
         private static List<string> FindInstances(string gameDir)

@@ -86,8 +86,6 @@ namespace RstcUpdater
             string current, TimeSpan elapsed)
         {
             int percent = totalBytes > 0 ? (int)Math.Min(100, doneBytes * 100L / totalBytes) : 0;
-            const int barWidth = 24;
-            int filled = Math.Max(0, Math.Min(barWidth, percent * barWidth / 100));
             double speed = elapsed.TotalSeconds > 0.2 ? doneBytes / elapsed.TotalSeconds / 1048576.0 : 0;
             string eta = "--:--";
             if (speed > 0.02 && totalBytes > doneBytes)
@@ -97,17 +95,37 @@ namespace RstcUpdater
             }
 
             string head = "\r  " + label + " [";
-            string tail = string.Format("] {0,3}%  {1:F1}/{2:F1} MiB  {3}/{4}  {5:F1} MB/s  剩余 {6}",
+            string tailFull = string.Format("] {0,3}%  {1:F1}/{2:F1} MiB  {3}/{4}  {5:F1} MB/s  剩余 {6}",
                 percent, doneBytes / 1048576.0, totalBytes / 1048576.0,
                 doneFiles, totalFiles, speed, eta);
+            string tailShort = string.Format("] {0,3}%  {1:F1}/{2:F1} MiB  {3:F1} MB/s  {4}/{5}",
+                percent, doneBytes / 1048576.0, totalBytes / 1048576.0, speed, doneFiles, totalFiles);
+            string tailMini = string.Format("] {0,3}%", percent);
             string suffix = string.IsNullOrEmpty(current) ? "" : "  " + current;
             int width = SafeWindowWidth();
+            int barWidth = 24;
+            string tail = tailFull;
             if (width > 0)
             {
+                // 逐级收缩：宽屏完整显示；80 列去掉“剩余”与文件名；窄屏用最短尾串并按剩余列数缩条，绝不折行。
+                int available = width - 1;
+                if (VisibleLength(head) + barWidth + VisibleLength(tail) > available)
+                {
+                    tail = tailShort;
+                    barWidth = Math.Max(10, Math.Min(barWidth, available - VisibleLength(head) - VisibleLength(tail)));
+                }
+
+                if (VisibleLength(head) + barWidth + VisibleLength(tail) > available)
+                {
+                    tail = tailMini;
+                    barWidth = Math.Max(4, Math.Min(barWidth, available - VisibleLength(head) - VisibleLength(tail)));
+                }
+
                 int used = VisibleLength(head) + barWidth + VisibleLength(tail);
                 suffix = TruncateToWidth(suffix, Math.Max(0, width - used - 2));
             }
 
+            int filled = Math.Max(0, Math.Min(barWidth, percent * barWidth / 100));
             Console.ForegroundColor = ConsoleColor.Gray;
             Console.Write(head);
             Console.ForegroundColor = ConsoleColor.Green;

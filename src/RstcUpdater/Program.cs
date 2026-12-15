@@ -939,6 +939,18 @@ namespace RstcUpdater
                 throw new UsageException("没有匹配的迁移类别");
             }
 
+            if (keys != null)
+            {
+                foreach (string key in keys)
+                {
+                    if (!Migration.Categories.Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        throw new UsageException("不认识的迁移类别: " + key + "（可选: " +
+                                                 string.Join(",", Migration.Categories.Select(c => c.Key)) + "）");
+                    }
+                }
+            }
+
             ConflictMode mode;
             if (string.IsNullOrEmpty(modeText))
             {
@@ -967,7 +979,7 @@ namespace RstcUpdater
             MigrationSource source;
             if (!string.IsNullOrEmpty(fromPath))
             {
-                var resolved = Migration.ResolveSources(fromPath);
+                var resolved = Migration.ResolveSources(fromPath, gameDir);
                 if (resolved.Count == 0)
                 {
                     Console.Error.WriteLine("在 " + fromPath + " 下没有找到可迁移实例（需包含 options.txt、mods 或 saves）。");
@@ -1009,34 +1021,57 @@ namespace RstcUpdater
             {
                 DateTime started = DateTime.Now;
                 long lastPaint = -1000;
-                bool ok = Migration.Run(source, targetDir, categories, mode,
-                    null,
-                    (done, total, doneFiles, totalFiles, current) =>
-                    {
-                        if (Console.IsOutputRedirected)
-                        {
-                            return;
-                        }
-
-                        long now = (long)(DateTime.Now - started).TotalMilliseconds;
-                        if (now - lastPaint < 100)
-                        {
-                            return;
-                        }
-
-                        lastPaint = now;
-                        ProgressLine.DrawTransfer("迁移", done, total, doneFiles, totalFiles, current,
-                            DateTime.Now - started);
-                    },
-                    out MigrationReport report);
-                ProgressLine.Clear();
-                if (!ok)
+                // Ctrl+C 在命令行/非 TUI 下也要能触发回滚，而不是直接杀掉进程。
+                using (var cts = new System.Threading.CancellationTokenSource())
                 {
-                    Console.Error.WriteLine(report.Message);
-                    return report.Cancelled ? 130 : 2;
-                }
+                    ConsoleCancelEventHandler cancelHandler = (sender, e) =>
+                    {
+                        e.Cancel = true;
+                        cts.Cancel();
+                    };
+                    Console.CancelKeyPress += cancelHandler;
+                    try
+                    {
+                        bool ok = Migration.Run(source, targetDir, categories, mode,
+                            () => cts.IsCancellationRequested,
+                            (done, total, doneFiles, totalFiles, current) =>
+                            {
+                                if (Console.IsOutputRedirected)
+                                {
+                                    return;
+                                }
 
-                Console.WriteLine(report.Message);
+                                long now = (long)(DateTime.Now - started).TotalMilliseconds;
+                                if (now - lastPaint < 100)
+                                {
+                                    return;
+                                }
+
+                                lastPaint = now;
+                                ProgressLine.DrawTransfer("迁移", done, total, doneFiles, totalFiles, current,
+                                    DateTime.Now - started);
+                            },
+                            out MigrationReport report);
+                        ProgressLine.Clear();
+                        if (!ok)
+                        {
+                            Console.Error.WriteLine(report.Message);
+                            return report.Cancelled ? 130 : 2;
+                        }
+
+                        if (report.Files == 0)
+                        {
+                            Console.Error.WriteLine("来源实例的所选类别里没有可迁移的文件: " + source.Dir);
+                            return 2;
+                        }
+
+                        Console.WriteLine(report.Message);
+                    }
+                    finally
+                    {
+                        Console.CancelKeyPress -= cancelHandler;
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -1402,7 +1437,7 @@ namespace RstcUpdater
             writer.WriteLine("  RstcUpdater.exe --rollback <游戏目录> --instance <实例名>");
             writer.WriteLine("  RstcUpdater.exe --install-v1 <游戏目录> [--instance <实例名>] [--zip <本地包>] [--beta]   # V1 安装流程");
             writer.WriteLine("  RstcUpdater.exe --update-v1 <游戏目录> --instance <实例名> [--zip <本地包>] [--keep a,b] [--options keep|pack] [--servers keep|pack] [--dry-run] [--force]");
-            writer.WriteLine("  RstcUpdater.exe --migrate-v1 <游戏目录> --from <源实例> --to <目标实例> [--categories saves,screenshots,maps,dh,settings] [--overwrite]");
+            writer.WriteLine("  RstcUpdater.exe --migrate-v1 <游戏目录> (--from <源实例> | --from-path <目录>) --to <目标实例> [--mode abort|skip|backup] [--categories saves,screenshots,maps,dh,settings] [--overwrite]");
             writer.WriteLine("  RstcUpdater.exe --check-self   # 检查更新器自身更新");
             writer.WriteLine("  RstcUpdater.exe --self-update-apply   # 自更新检查并立即应用（内部/测试用）");
             writer.WriteLine("  RstcUpdater.exe --status [游戏目录]   # 非交互输出状态面板 + 关键文件检查");
@@ -1410,7 +1445,7 @@ namespace RstcUpdater
             writer.WriteLine("  RstcUpdater.exe （无参数）   # 交互式菜单");
             writer.WriteLine("  RstcUpdater.exe --help");
             writer.WriteLine("");
-            writer.WriteLine("退出码: 0 成功 / 2 参数 / 3 版本缺失 / 4 字段不符 / 5 网络 / 6 依赖 / 7 安装失败 / 8 校验失败 / 130 取消");
+            writer.WriteLine("退出码: 0 成功 / 2 参数 / 3 版本缺失 / 4 字段不符（含路径含多实例歧义） / 5 网络 / 6 依赖 / 7 安装失败 / 8 校验失败 / 130 取消");
         }
 
         private static string GetRealOs()

@@ -14,6 +14,71 @@ namespace RstcUpdater
     {
         private const int ExitCancelledCode = 130;
 
+        /// <summary>安装进行中的标记文件；成功完成后删除。留在实例目录里即代表“上次安装未完成”。</summary>
+        public const string IncompleteMarker = ".rstc-installing";
+
+        /// <summary>
+        /// 目录存在但没有 RSTC_version.txt / modrinth.index.json 时，判断它是否是本更新器上次未装完的实例。
+        /// 有安装中标记，或存在实例 json 却没有独立 jar（A2 平铺实例的特征）即视为未完成。
+        /// 完整实例、原版版本目录等其它目录返回 false（走普通的“同名已存在”提示）。
+        /// </summary>
+        public static bool IsIncompleteInstallation(string gameDir, string instanceName)
+        {
+            if (string.IsNullOrEmpty(gameDir) || !PackApplier.IsSafeInstanceName(instanceName))
+            {
+                return false;
+            }
+
+            string dir = Path.Combine(gameDir, "versions", instanceName);
+            if (!Directory.Exists(dir))
+            {
+                return false;
+            }
+
+            if (File.Exists(Path.Combine(dir, "RSTC_version.txt")) || File.Exists(Path.Combine(dir, "modrinth.index.json")))
+            {
+                return false;
+            }
+
+            if (File.Exists(Path.Combine(dir, IncompleteMarker)))
+            {
+                return true;
+            }
+
+            string json = Path.Combine(dir, instanceName + ".json");
+            string jar = Path.Combine(dir, instanceName + ".jar");
+            return File.Exists(json) && !File.Exists(jar);
+        }
+
+        /// <summary>
+        /// 只删除判定为“未完成的安装”的实例目录（完整实例一律拒绝）。成功返回 null，失败返回错误信息。
+        /// 目录内的文件不进入备份，调用方必须先让用户确认。
+        /// </summary>
+        public static string DeleteIncompleteInstallation(string gameDir, string instanceName)
+        {
+            if (!IsIncompleteInstallation(gameDir, instanceName))
+            {
+                return "不是未完成的安装目录，未执行删除";
+            }
+
+            try
+            {
+                string versionsDir = Path.GetFullPath(Path.Combine(gameDir, "versions"));
+                string dir = Path.GetFullPath(Path.Combine(versionsDir, instanceName));
+                if (!string.Equals(Path.GetDirectoryName(dir), versionsDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    return "目录不在 versions 下，未执行删除";
+                }
+
+                Directory.Delete(dir, true);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+        }
+
         public static async Task<int> InstallFlowAsync(string gameDir, string instanceName, string localZipPath = null, bool betaChannel = false)
         {
             gameDir = Path.GetFullPath(gameDir);
@@ -33,7 +98,16 @@ namespace RstcUpdater
             string instanceDir = Path.Combine(gameDir, "versions", instanceName);
             if (Directory.Exists(instanceDir))
             {
-                Console.Error.WriteLine("同名实例已存在: " + instanceName + "（请换一个名字，或走「更新现有实例」）");
+                if (IsIncompleteInstallation(gameDir, instanceName))
+                {
+                    Console.Error.WriteLine("上次安装未完成（缺少 RSTC_version.txt）: " + instanceDir);
+                    Console.Error.WriteLine("请在菜单「安装到新目录」里用同一个实例名重试并清理该目录，或换一个实例名。");
+                }
+                else
+                {
+                    Console.Error.WriteLine("同名实例已存在: " + instanceName + "（请换一个名字，或走「更新现有实例」）");
+                }
+
                 return 2;
             }
 
@@ -288,6 +362,15 @@ namespace RstcUpdater
                 return 7;
             }
 
+            try
+            {
+                File.WriteAllText(Path.Combine(instanceDir, IncompleteMarker), DateTime.Now.ToString("o"), new UTF8Encoding(false));
+            }
+            catch (Exception)
+            {
+                // 标记只用于下次识别未完成安装，写不进去不影响本次安装。
+            }
+
             Provisioner.EnsureLanguageCompatibility(gameDir, instanceName);
 
             // 5) 应用整合包
@@ -318,6 +401,14 @@ namespace RstcUpdater
             }
 
             Provisioner.CleanupUnusedFabricProfile(gameDir);
+            try
+            {
+                File.Delete(Path.Combine(instanceDir, IncompleteMarker));
+            }
+            catch (Exception)
+            {
+            }
+
             PrintCompletion(gameDir, instanceName, tag, assetName);
             return 0;
         }

@@ -383,6 +383,14 @@ namespace RstcUpdater
             CleanupZip(prepared);
             if (code == 0)
             {
+                try
+                {
+                    File.Delete(Path.Combine(prepared.GameDir, "versions", prepared.Instance, Installer.IncompleteMarker));
+                }
+                catch (Exception)
+                {
+                }
+
                 Provisioner.EnsureLanguageCompatibility(prepared.GameDir, prepared.Instance);
                 Provisioner.CleanupUnusedFabricProfile(prepared.GameDir);
                 AnsiConsole.MarkupLine("[green]更新完成[/] 版本 " + Markup.Escape(prepared.LocalVersion ?? "?") +
@@ -459,14 +467,14 @@ namespace RstcUpdater
                              (prepared.RemoteTag == null ? "" : "（" + Markup.Escape(prepared.RemoteTag) + "）")),
                 ("写入", plan.Writes.Count + "（覆盖 " + plan.Overwrites.Count + "，新建 " + plan.NewFiles.Count + "）"),
                 ("复用", plan.Reused.ToString()),
-                ("删除", plan.Deletes.Count.ToString()),
+                ("不在新包内", plan.Deletes.Count + " 个本地文件（命令行 --update 默认删除，--keep 可保留）"),
                 ("保留（keep）", plan.KeptByUser.Count.ToString()),
                 ("冲突（保留本地）", plan.Conflicts.Count.ToString())
             });
 
             if (plan.Deletes.Count > 0)
             {
-                AnsiConsole.MarkupLine("[yellow]删除清单（默认删除）:[/]");
+                AnsiConsole.MarkupLine("[yellow]以下本地文件不在新包内（命令行更新默认删除，可用 --keep 保留）:[/]");
                 foreach (string d in plan.Deletes.Take(40))
                 {
                     AnsiConsole.MarkupLine("  [red]-[/] " + Markup.Escape(d));
