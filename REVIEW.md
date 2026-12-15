@@ -535,3 +535,58 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - 本次为缺陷修复，未重跑在线全量安装；`--check-self` 只走 GitHub Releases API。未建 tag / 未推 GitHub Release（沿用 5.0.7 起约定），`master` 含 5.5.1 代码与文档提交。
 - 路径解析只识别上述常见布局（含深度≤3 的父子与嵌套 `.minecraft`），不会去猜任意深度或注册表/启动器配置里的游戏目录；仍要求实例内有 `options.txt`、`mods`、`saves` 之一。找不到时现在会解释支持的路径并停留在来源选择步骤。
 - 5.5.1 没有新的独立审查结论；由作者复现、修复并用新增的 TUI 回归、扩展后的 migration harness 与真实只读目录 CLI 复验。
+
+## 33. 5.5.2：迁移来源列出全部版本目录，必须明确选择（2026-12-15）
+
+### 33.1 问题与根因
+
+- 用户实测反馈（截图）：在「从旧实例迁移」里手动输入旧客户端根目录后，没有逐项列出该客户端下的版本目录让用户选择，就直接进入「可迁移内容」并继续，质疑会迁错实例、测试是否真的做过。
+- 根因：5.5.1 的 `ChooseSourceFromPath` 在 `ResolveSources` 的结果经排除目标、按客户端根分组后只剩 1 个「有玩家数据」候选时直接返回该实例。真实目录 `E:\其他文件\红石镇客户端\红石镇客户端26.3\.minecraft\versions` 有 3 个版本目录：`26.3`、`fabric-loader-0.20.1-26.3`、`红石镇客户端`；前两个只有版本 json，只有「红石镇客户端」有 `options.txt`/`mods`/`saves`。5.5.1 认为候选唯一便跳过选择。最终虽选中了正确实例，但用户看不到全部版本、不能确认或改选，违背了「明确选择」的要求。
+- 测试缺口：5.5.1 的 `migration-menu-smoke.ps1` 夹具在客户端根下只有一个有玩家数据的实例，而且脚本期望它被自动选中后直接预览/迁移；没有断言 versions 下的全部目录都被列出，也没有覆盖选中「无玩家数据」项后必须留在选择步骤。因此 5.5.1 的 33 个 harness `[OK]`、8/8 向导回归、32/32 smoke 均未拦住该问题。本次不是需求变更，而是 5.5.1 修复只解决了「找得到实例」，没有解决「让用户选对实例」。
+
+### 33.2 实现（提交 `f80112e`）
+
+- **来源解析（`Migration.cs`）**：
+  - `ResolveSources(string path, string gameDir = null, bool includeEmptyVersions = false)` 与内部 `CollectSources` 增加可选参数，默认 `false` 保持既有发现语义（只返回有玩家数据的实例）。
+  - 向导与 CLI 的 `--from-path` 传 `includeEmptyVersions: true`：当 `versions` 目录存在时枚举其下全部普通版本目录（包括只有版本文件的目录），仍跳过联接/符号链接，也不列普通文件。
+  - `MigrationSource` 新增 `HasPlayerData`（`LooksLikeInstance(Dir)`），用于标注有无玩家数据，不在解析层静默丢弃无数据目录。
+- **向导选择（`Menu.cs`）**：
+  - `MigrateAction` 调用来源选择时改用完整列表（含空版本目录）；`ChooseSourceFromPath` 不再因为「唯一有玩家数据」而自动采用：只有用户输入的路径**直接就是某个实例目录**（解析结果唯一且路径一致、有玩家数据）时才直接进入该实例；输入客户端根、`.minecraft`、`versions` 或含多个实例的上级目录时，都先按客户端根分组 → 列出该客户端下的全部版本目录 `名称 — 完整路径`，追加「返回上一步」。即使只有一个有数据的版本，也会显示选择项，不静默跳过。
+  - 无数据的目录带「（无玩家数据，仅版本文件）」说明；若用户仍然选中，提示「「<name>」没有可迁移的玩家数据（只有版本文件）。请选择有玩家数据的实例。」并停留在来源步骤继续选择，不进入预览、不写任何文件，不退回主菜单。
+  - 「可迁移内容」预览卡现在交互与脚本模式都会打印：来源实例（含「外部目录」标记）、来源路径、目标实例、目标路径，再列各分类文件数/体积/同名数；确认卡再复述目标路径。来源与目标路径可能按 76 列折行，但内容完整。
+- **CLI（`Program.cs`）**：`--from-path` 同样枚举全部版本目录。给出客户端根且下面有多个目录时退出码 4，逐行列出全部版本目录（仅版本文件的标注「无玩家数据，仅版本文件」），要求用 `--from-path` 直接指定实例目录；若唯一目录无玩家数据则 exit 2 并说明；来源实例与目标实例是同一目录时 exit 2 拒绝。
+- **回归测试**：
+  - `scripts/v1/migration-harness/Program.cs` 新增 N3 四项断言：默认发现仍只包含有玩家数据的实例；`includeEmptyVersions` 列出 versions 下全部版本目录且不列普通文件；只有有数据的目录 `HasPlayerData=true`；列出的目录全部是外部来源。原有 N1/N2/W1/W4/F1–F3 等不变，共 **37 个 `[OK]`**。
+  - `scripts/v1/migration-menu-smoke.ps1`：夹具改为旧客户端根下 3 个版本目录（两个只有版本 json，一个有 options+saves）；脚本先选「26.3（无玩家数据，仅版本文件）」确认被提示并留在步骤，再选「红石镇客户端（完整路径）」并验证预览区（「可迁移内容」至「迁移确认」之间去换行）同时包含实际来源路径与目标路径；另加 CLI 对多版本客户端根 exit 4、列出 3 个目录且不改动目标的断言。**17 项全 PASS**（5.5.1 为 8 项）。
+  - `RstcUpdater.csproj` 的 Version/AssemblyVersion/FileVersion 升至 **5.5.2**。
+
+### 33.3 验证（Release 构建，提交 `f80112efd48b3ea7d843b44c6072ace273f3bd1e`）
+
+- `dotnet build src\RstcUpdater\RstcUpdater.csproj -c Release`：**0 警告 0 错误**；exe `ProductVersion=5.5.2+f80112efd48b3ea7d843b44c6072ace273f3bd1e`，`FileVersion=5.5.2.0`，sha256 `02E3CCD01C7FFDDB1AB6324158BCE22DBFF0022D6128F785C36A391AA31D3327`。
+- 回归（证据目录 `evidence/v1/<suite>/f80112efd48b3ea7d843b44c6072ace273f3bd1e/`）：
+  - `smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：**32/32 PASS**（`V1_SMOKE=PASS`）。
+  - `menu-smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：**12/12 PASS**（`V1_MENU_SMOKE=PASS`）。
+  - `language-smoke.ps1 -GameDir C:\Temp\rstc-release55\game`：**12/12 PASS**（`V1_LANGUAGE_SMOKE=PASS`）。
+  - `migration-menu-smoke.ps1`：**17/17 PASS**，`V1_MIGRATION_MENU_SMOKE=PASS`。
+  - `migration-harness`：**37 个 `[OK]`**（新增 N3 四项），`MIGRATION_HARNESS=PASS`。
+  - `state-harness`：**16 项 PASS**，`STATE_HARNESS=PASS`。
+  - `pack-harness.ps1`：**55 项 PASS**，`PACK_HARNESS=PASS checks=55`。
+  - 旧 stage-0 pack spike 本轮未重跑：其 47/47 为 5.5.1 基线；本轮 `pack-harness` 55 项覆盖同一事务路径且全 PASS；本次只改迁移来源枚举与向导/CLI 选择，未改 pack 写入路径。
+- **真实用户目录复验（只读来源，未写入玩家目录）**：
+  - `RstcUpdater.exe --migrate-v1 C:\Temp\rstc-probe552\game --from-path "E:\其他文件\红石镇客户端\红石镇客户端26.3" --to T` → **exit 4**，输出「该路径下有 3 个版本目录，请直接指定实例目录（--from-path）：」并逐行列出 `26.3`、`fabric-loader-0.20.1-26.3`（均标「无玩家数据，仅版本文件」）与 `红石镇客户端`；不再静默替用户选择，也没有写入目标。
+  - 同一真实来源改为明确的实例路径 `...\.minecraft\versions\红石镇客户端`：`--categories settings --mode skip` → **exit 0**，`游戏设置与键位: 2 个文件`、`总计: 2 个文件 / 0.1 MiB（源未改动）`、`MIGRATE=PASS`。证明列出多个目录后，明确指定有数据的实例仍可正常迁移。
+  - 证据：`evidence/v1/migration-sources/f80112efd48b3ea7d843b44c6072ace273f3bd1e/`（`facts.txt`、`real-client-root.txt`、`real-client-instance.txt`）。
+
+### 33.4 产物、部署与收尾
+
+- `scripts/release/build-updater-zip.ps1 -OutDir evidence\release\5.5.2` → `evidence/release/5.5.2/RSTC-Updater-5.5.2.zip`：**1,973,356 B**，sha256 `87736AA6F6D5D839549DA405647B39A05747FA2D33B6D244A3FBDD848F0F5E20`。
+- `validate-pack.ps1 -ZipPath ... -Kind updater`：`PACK_VALIDATE=PASS`（checks=3 failures=0；含 exe、16 DLL、无 `PCL/`；`evidence/release/5.5.2/validate.txt`）。
+- 部署到稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\`：原 19 个非 bat 文件备份至 `_bak-5.5.2`；从包覆盖 19 个非 bat 文件（跳过包内 `启动.bat`，保留用户的 `启动.bat` 与 `启动-直连加速.bat`），逐文件 sha256 比较 **0 不一致**，两个 bat 哈希未变；部署后顶层 21 个文件，exe `ProductVersion=5.5.2+f80112efd48b3ea7d843b44c6072ace273f3bd1e`，exe sha256 与构建一致。证据 `evidence/acceptance/20261215_deploy-5.5.2/deploy.txt`。
+- 部署后 `RstcUpdater.exe --check-self` exit 0：当前 5.5.2 / 远端 v5.0.6 → 已是最新版本（远端较旧，不触发降级）；证据同目录 `check-self.txt`。
+- 文档同步：本文件、`docs/发布检查清单.md`（§K）、`docs/验收指引.md`、`docs/交付说明.md`、`PROJECT_PROFILE.md`；`master` 含代码与文档提交并已推送。
+
+### 33.5 已知限制
+
+- CLI `--from-path <客户端根或 versions>` 不再代选：多版本目录时 **exit 4** 列出候选并要求传具体实例目录（保持既有安全约定）。交互向导则列出全部版本目录让用户选择；用户直接输入的路径本身已是具体实例目录时不重复提问，但预览/确认仍复述实际路径。
+- 无玩家数据的版本目录只作为可见选项与只读提示，不会被自动迁移；是否含玩家数据以 `options.txt`/`mods`/`saves` 任一存在判定（与 5.3.0 起一致），不会读取存档内容或启动器配置来猜测。
+- 本次为缺陷修复，无新的独立审查结论，亦未建 tag / 未推 GitHub Release（5.0.7 起惯例）；由作者复现、补测试并完成上述回归与真实只读目录复验。既有 v1 独立审查结论见 §13–§28，对 5.5.0 修复稿的复审未留下结论的情况见 §31.5。
