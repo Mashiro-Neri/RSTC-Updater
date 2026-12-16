@@ -634,3 +634,45 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - 自定义类别按整类勾选（存档、设置与键位、模组、资源包、光影、截图、地图、DH），不支持在一类里只选部分文件；全部迁移仍整类迁移且不带筛选。
 - 交互式多选仅在真实 TTY 的 TUI 路径生效；`--menu-script` 仍走脚本模式的既有输入顺序（测试兼容）。窗口窄于提示文案时由控制台自动折行。
 - 本次为缺陷修复，无新的独立审查结论，亦未建 tag / 未推 GitHub Release（5.0.7 起惯例；GitHub 最新 Release 仍为 v5.0.6）。
+
+## 35. 5.5.4：已保存的快捷栏迁移与迁移扫描等待反馈（2026-12-16）
+
+### 35.1 问题与根因
+
+- 用户实测反馈（转述）：从旧实例迁移时已选「全部迁移」，但原来保存的快捷栏没有带过去；「自定义选择类别」里也找不到快捷栏。另外在选完迁移内容后进入「迁移中」长时间没有变化，看起来像程序卡住。
+- 根因 1：`Migration.Categories` 的类别白名单没有 `hotbar`；Minecraft 1.21+ 把已保存的快捷栏放在实例根目录的 `hotbar.nbt`，所以「全部迁移」和「自定义」都不会复制它。
+- 根因 2：类别选择前，`MigrateAction` 同步调用 `Migration.Analyze` 遍历整个来源实例；文件多时数秒到数十秒界面没有任何输出，容易被当成卡死。选中类别后还有一次重复的 `Analyze`。
+- 测试缺口：此前所有 migration 夹具都没有 `hotbar.nbt`；真实控制台交互回归用的夹具也只有少量文件，未覆盖扫描等待反馈。
+
+### 35.2 实现（提交 `299e2a2`）
+
+- **`Migration.cs`**：`Categories` 在 `settings` 后增加 `hotbar`（显示名「已保存的快捷栏」，路径 `hotbar.nbt`）；`Analyze` / `BuildOperations` / `WalkFiles` 增加可选的文件计数回调，每发现一个文件递增一次。
+- **`ProgressLine.cs`**：新增 `DrawLoading(label, frame, elapsed, filesFound)`：单行原地刷新的转轮（`| / - \`，120 ms 一帧），显示「正在读取来源文件夹 · Ns」或「已发现 N 个文件 · Ns」；不换行、不清屏，调用方结束后 `Clear`；脚本模式及输出重定向时不绘制。
+- **`Menu.cs`**：首次 `Analyze` 由 `WithLoading(...)` 包裹（后台 `Task.Run` 扫描并计数、主线程每 120 ms 刷新，异常照常抛出、扫描失败仍走原来的错误提示）；选中「全部迁移」或自定义类别后复用首次的 `stats`，仅按类别 Key 过滤，不再重复扫描。
+- **`Program.cs`**：`--categories` 白名单与 `--help` 加入 `hotbar`。
+- **版本**：`RstcUpdater.csproj` 的 Version / AssemblyVersion / FileVersion 升至 **5.5.4**。
+
+### 35.3 验证（Release 构建，提交 `299e2a218c3a454018442359dcf582ff0f82553b`）
+
+- `dotnet build src\RstcUpdater\RstcUpdater.csproj -c Release`：**0 警告 0 错误**；exe `ProductVersion=5.5.4+299e2a218c3a454018442359dcf582ff0f82553b`，`FileVersion=5.5.4.0`，sha256 `43365D4F74DE51BCC6502D3CA8DCE922BCB6EE3D8240F313710E358043CAA326`，287,232 B。
+- 回归（证据目录 `evidence/v1/<suite>/299e2a218c3a454018442359dcf582ff0f82553b/`）：
+  - **新增 `migration-hotbar-smoke.ps1`：13/13 PASS**（`MIGRATION_HOTBAR_SMOKE=PASS`）。真实控制台 TUI：进迁移 → 选旧实例 → 自定义 → 空格勾选「已保存的快捷栏」→ Enter → 确认 → 完成卡显示 `文件数 1 个`，目标 `hotbar.nbt` 内容与来源一致；未勾选的类别和存档没有写入，来源实例未改动。
+  - `migration-menu-smoke.ps1`：**19/19 PASS**（夹具加入 `hotbar.nbt` 与「已保存的快捷栏」选择断言）；`migration-interactive-smoke.ps1`：**15/15 PASS**。
+  - `smoke.ps1 -GameDir C:\Temp\rstc-release554\game`：**32/32 PASS**；`menu-smoke.ps1`：**12/12 PASS**；`language-smoke.ps1`：**12/12 PASS**。
+  - `migration-harness`：**45 个 `[OK]`**，`MIGRATION_HARNESS=PASS`（新增 H1 六项：白名单、统计/同名、单独迁移、目标内容、原快捷栏备份、迁移后重扫；H2 两项：进度回调累计且单调、无回调仍可扫描）。
+  - `state-harness`：**16 项 PASS**；`pack-harness.ps1`：**55 项 PASS**。旧 stage-0 pack spike 本轮未重跑（5.5.1 基线 47/47）。
+- 本轮只改迁移类别、扫描等待提示及对应测试/帮助，未改事务层与 `--menu-script` 既有脚本输入顺序。
+
+### 35.4 产物、部署与收尾
+
+- `scripts/release/build-updater-zip.ps1 -OutDir evidence\release\5.5.4 -NoBuild` → `evidence/release/5.5.4/RSTC-Updater-5.5.4.zip`：**1,974,859 B**，sha256 `ED263FD1F951D91B2D535B06379E8E24646357F5E614F23715FF5F5CB7287C60`。
+- `validate-pack.ps1 -ZipPath ... -Kind updater`：`PACK_VALIDATE=PASS`（checks=3 failures=0；含 exe、16 DLL、无 `PCL/`；`evidence/release/5.5.4/validate.txt`）。
+- 部署到稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\`：原 19 个非 bat 文件备份至 `_bak-5.5.4`；从包覆盖 19 个非 bat 文件（跳过包内 `启动.bat`，保留用户 `启动.bat` 与 `启动-直连加速.bat`），逐文件 sha256 比较 **0 不一致**，两个用户 bat 哈希未变；部署后顶层 21 个文件，exe `ProductVersion=5.5.4+299e2a218c3a454018442359dcf582ff0f82553b`，sha256 与构建一致。证据 `evidence/acceptance/20261216_deploy-5.5.4/deploy.txt`。
+- 部署后 `RstcUpdater.exe --check-self` exit 0：当前 5.5.4 / 远端 v5.0.6 → 已是最新版本（远端较旧，不触发降级）；证据同目录 `check-self.txt`。
+- 文档同步：本文件、`docs/发布检查清单.md`（§M）、`docs/验收指引.md`、`docs/交付说明.md`、`PROJECT_PROFILE.md`、`README.md`；master 含代码与文档提交并推送。**未建 tag / 未发 GitHub Release**。
+
+### 35.5 已知限制
+
+- 「已保存的快捷栏」按整份 `hotbar.nbt` 迁移；只覆盖实例根目录的 1.21+ 格式，旧版客户端或模组自定义位置的快捷栏不在白名单。目标已有同名文件时仍按用户选择的备份/跳过/停止策略处理（默认先备份）。
+- 扫描转轮只在真实 TTY 的交互路径显示；`--menu-script` 与重定向不绘制。ConCapture 的短帧抓不到 120 ms 的转轮动画，本轮用 `migration-hotbar-smoke.ps1` 经真实控制台验证选择与最终迁移结果，没有把转轮动画作为自动断言。
+- 本次为缺陷修复，无新的独立审查结论；未建 tag / 未推 GitHub Release（5.0.7 起惯例；GitHub 最新 Release 仍为 v5.0.6）。
