@@ -28,7 +28,7 @@
 | v1-install | `RstcUpdater.exe --install-v1 <游戏目录> [--instance <名>] [--zip <本地包>]` | 2026-11-12 夹具包成功；Release 路径在 6.0 前正确拦截 5.5（exit 5，不建实例） |
 | v1-update | `RstcUpdater.exe --update-v1 <游戏目录> --instance <名> [--zip <本地包>] [--dry-run]` | 2026-11-12 计划预览/实际更新/越界 zip exit 7 均通过 |
 | v1-migrate | `RstcUpdater.exe --migrate-v1 <游戏目录> (--from <源实例> \| --from-path <外部来源>) --to <目标实例> [--categories ...] [--mode abort\|skip\|backup]` | 2026-12-16 5.5.4：外部来源、预览、冲突三策略、report.json；校验失败/只读/取消回滚并如实报告，联接拒绝，类别白名单；完整重跑 exit 0 幂等，早期拒绝也写 report.json；`--from-path` 支持旧客户端根目录（含嵌套 `.minecraft`）与多客户端上级目录；根/versions 下有多个版本目录时 exit 4 逐项列出（含仅版本文件标注），要求明确指定实例；真实只读目录指定实例后 `--categories settings --mode skip` exit 0、2 个文件；5.5.3 交互式自定义类别修复（REVIEW §34）；5.5.4 新增 `hotbar` 类别（实例根目录 `hotbar.nbt`），`--categories` 白名单/帮助同步（REVIEW §35） |
-| v1-self | `RstcUpdater.exe --check-self` | 2026-12-16 部署的 5.5.4 exit 0：当前 5.5.4 / 远端 v5.0.6 → 已是最新（远端较旧）；E1（5.0.4→5.0.5 真实替换）与 E2（强制失败回滚）PASS |
+| v1-self | `RstcUpdater.exe --check-self` | 2026-12-16 5.5.4 正式发布后 exit 0：当前 5.5.4 / 远端 v5.5.4 → 已是最新（REVIEW §36）；部署时（发布前）5.5.4 / 远端 v5.0.6 亦 exit 0；E1（5.0.4→5.0.5 真实替换）与 E2（强制失败回滚）PASS |
 | provision | `RstcUpdater.exe --provision <游戏目录> [--reuse] [--mod-src <mods>]` | 2026-11-11：A2/A1/B 结构 + 隔离配置保留实测通过 |
 | pack | `RstcUpdater.exe --pack <游戏目录> --zip <包> --instance <名> [--update] [--dry-run]` | 2026-11-11：0-5 **47 条**断言通过（含 H5/M3 回归） |
 | fetch-pack | `RstcUpdater.exe --fetch-pack <游戏目录> --release-json <json> --instance <名>` | 2026-11-11：真实 5.5 包下载+sha256+422 文件内容校验通过 |

@@ -669,10 +669,29 @@ rollback dry-run： 阶段 0 为 N/A（只写临时目录）
 - `validate-pack.ps1 -ZipPath ... -Kind updater`：`PACK_VALIDATE=PASS`（checks=3 failures=0；含 exe、16 DLL、无 `PCL/`；`evidence/release/5.5.4/validate.txt`）。
 - 部署到稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\`：原 19 个非 bat 文件备份至 `_bak-5.5.4`；从包覆盖 19 个非 bat 文件（跳过包内 `启动.bat`，保留用户 `启动.bat` 与 `启动-直连加速.bat`），逐文件 sha256 比较 **0 不一致**，两个用户 bat 哈希未变；部署后顶层 21 个文件，exe `ProductVersion=5.5.4+299e2a218c3a454018442359dcf582ff0f82553b`，sha256 与构建一致。证据 `evidence/acceptance/20261216_deploy-5.5.4/deploy.txt`。
 - 部署后 `RstcUpdater.exe --check-self` exit 0：当前 5.5.4 / 远端 v5.0.6 → 已是最新版本（远端较旧，不触发降级）；证据同目录 `check-self.txt`。
-- 文档同步：本文件、`docs/发布检查清单.md`（§M）、`docs/验收指引.md`、`docs/交付说明.md`、`PROJECT_PROFILE.md`、`README.md`；master 含代码与文档提交并推送。**未建 tag / 未发 GitHub Release**。
+- 文档同步：本文件、`docs/发布检查清单.md`（§M）、`docs/验收指引.md`、`docs/交付说明.md`、`PROJECT_PROFILE.md`、`README.md`；master 含代码与文档提交并推送。**发布前未建 tag / 未发 GitHub Release**（发布后已补，见 §36）。
 
 ### 35.5 已知限制
 
 - 「已保存的快捷栏」按整份 `hotbar.nbt` 迁移；只覆盖实例根目录的 1.21+ 格式，旧版客户端或模组自定义位置的快捷栏不在白名单。目标已有同名文件时仍按用户选择的备份/跳过/停止策略处理（默认先备份）。
 - 扫描转轮只在真实 TTY 的交互路径显示；`--menu-script` 与重定向不绘制。ConCapture 的短帧抓不到 120 ms 的转轮动画，本轮用 `migration-hotbar-smoke.ps1` 经真实控制台验证选择与最终迁移结果，没有把转轮动画作为自动断言。
-- 本次为缺陷修复，无新的独立审查结论；未建 tag / 未推 GitHub Release（5.0.7 起惯例；GitHub 最新 Release 仍为 v5.0.6）。
+- 本次为缺陷修复，无新的独立审查结论；发布前未建 tag / 未推 GitHub Release（5.0.7 起惯例；当时 GitHub 最新 Release 仍为 v5.0.6）。发布状态已由 §36 更新。
+
+---
+
+## 36. 5.5.4 正式发布（2026-12-16）
+
+### 36.1 授权与发布
+
+- 用户先确认「可以发」，随后要求先看发布说明草稿；审阅后回复「没啥大问题 发吧」。发布正文与确认稿一致。
+- tag：`v5.5.4`（lightweight，指向 `d607f01a1facf014298d718ae33d632d86c8679f`，已推送 origin）。
+- GitHub Release：<https://github.com/Mashiro-Neri/RSTC-Updater/releases/tag/v5.5.4>，标题 `RSTC Updater 5.5.4`，非草稿、非 Pre-release；`releases/latest` 返回 `v5.5.4`。
+- 附件：`RSTC-Updater-5.5.4.zip`（1,974,859 B，digest `sha256:ed263fd…287c60`）与 `RSTC-Updater-5.5.4.zip.sha256.txt`（64 B）。发布正文与批准稿逐字一致，正文原件在 `evidence/release/5.5.4/release-notes.md`（evidence 目录不入库）。
+- 发布说明覆盖 5.0.6 之后的全部更新，分「安装 / 迁移旧实例 / 更新与回滚 / 界面 / 验证」，附件清单与 SHA-256 写在正文底部。5.0.7–5.5.3 未单独建 tag/Release，内容全部并入 5.5.4。
+
+### 36.2 发布后核验
+
+- `gh release view v5.5.4`：`isDraft=false`、`isPrerelease=false`、`publishedAt=2026-12-16T14:44:05Z`（22:44:05 +08:00）、`tagName=v5.5.4`；tag 对象为 commit `d607f01a…`；发布正文与本地批准稿比较一致。
+- 从 Release 下载 `RSTC-Updater-5.5.4.zip` 至 `%TEMP%\rstc-release-check-554`，重算 SHA-256 = `ED263FD1F951D91B2D535B06379E8E24646357F5E614F23715FF5F5CB7287C60`，大小 1,974,859 B，与本地产物及 GitHub digest 一致。
+- 发布后稳定目录 `E:\其他文件\RSTC-Updater-5.0.1\RstcUpdater.exe --check-self`：exit 0；当前版本 5.5.4、远端版本 v5.5.4、更新资产 `RSTC-Updater-5.5.4.zip`、结论「已是最新版本（当前 5.5.4）」；证据 `evidence/acceptance/20261216_release-5.5.4/check-self.txt` 与 `release.txt`。`--check-self` 现已使用 GitHub 最新 Release，不再是发布前的 v5.0.6。
+- 文档同步：本文件、`docs/发布检查清单.md`（§M 发布项关闭）、`docs/验收指引.md`、`docs/交付说明.md`、`PROJECT_PROFILE.md`；§35 的「未建 tag / 未发 Release」为发布前时点状态，已由本节取代。
