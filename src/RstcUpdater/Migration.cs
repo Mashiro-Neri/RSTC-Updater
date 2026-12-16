@@ -119,7 +119,9 @@ namespace RstcUpdater
             new Category { Key = "screenshots", Name = "截图", Paths = new[] { "screenshots" } },
             new Category { Key = "maps", Name = "地图/小地图", Paths = new[] { "xaero", "journeymap", "XaeroWaypoints" }, NeedsWildcard = true },
             new Category { Key = "dh", Name = "Distant Horizons 缓存", Paths = new[] { "Distant_Horizons_server_data", @"config\DistantHorizons.toml" } },
-            new Category { Key = "settings", Name = "游戏设置与键位", Paths = new[] { "options.txt", "servers.dat" } }
+            new Category { Key = "settings", Name = "游戏设置与键位", Paths = new[] { "options.txt", "servers.dat" } },
+            // Minecraft 的创造模式「已保存的快捷栏」存放在实例根目录的 hotbar.nbt（26.3 实测 1.15 MB）。
+            new Category { Key = "hotbar", Name = "已保存的快捷栏", Paths = new[] { "hotbar.nbt" } }
         };
 
         /// <summary>同 .minecraft 内可迁移的实例名（保持旧接口，供 CLI/测试使用）。</summary>
@@ -418,7 +420,7 @@ namespace RstcUpdater
         }
 
         /// <summary>列出「类别 + 源→目标」文件对（绝对路径）。sourceDir / targetDir 必须已规范化。</summary>
-        private static List<(Category Category, string Src, string Dst)> BuildOperations(MigrationSource source, string sourceDir, string targetDir, IEnumerable<Category> categories, List<string> errors = null)
+        private static List<(Category Category, string Src, string Dst)> BuildOperations(MigrationSource source, string sourceDir, string targetDir, IEnumerable<Category> categories, List<string> errors = null, Action fileFound = null)
         {
             errors = errors ?? new List<string>();
             var operations = new List<(Category, string, string)>();
@@ -440,7 +442,7 @@ namespace RstcUpdater
                         {
                             string dstRoot = Path.Combine(targetDir, Path.GetFileName(src));
                             var files = new List<string>();
-                            WalkFiles(src, files, errors);
+                            WalkFiles(src, files, errors, fileFound);
                             files.Sort(StringComparer.OrdinalIgnoreCase);
                             foreach (string file in files)
                             {
@@ -451,6 +453,7 @@ namespace RstcUpdater
                         else
                         {
                             operations.Add((category, src, Path.Combine(targetDir, path)));
+                            fileFound?.Invoke();
                         }
                     }
                 }
@@ -463,7 +466,7 @@ namespace RstcUpdater
         /// 递归枚举文件：不跟随目录联接/符号链接（避免把外部数据带入或陷入环），
         /// 任何目录读取失败都记入 errors，不静默当作空目录。
         /// </summary>
-        private static void WalkFiles(string dir, List<string> files, List<string> errors)
+        private static void WalkFiles(string dir, List<string> files, List<string> errors, Action fileFound = null)
         {
             string[] entries;
             try
@@ -497,26 +500,29 @@ namespace RstcUpdater
 
                 if ((attr & FileAttributes.Directory) != 0)
                 {
-                    WalkFiles(entry, files, errors);
+                    WalkFiles(entry, files, errors, fileFound);
                 }
                 else
                 {
                     files.Add(entry);
+                    fileFound?.Invoke();
                 }
             }
         }
 
-        /// <summary>预览：每个类别的文件数、字节数、目标同名数。</summary>
-        public static List<CategoryStat> Analyze(MigrationSource source, string targetDir, IEnumerable<Category> categories)
+        /// <summary>预览：每个类别的文件数、字节数、目标同名数。progress 返回已发现的累计文件数（扫描线程调用，供加载提示使用）。</summary>
+        public static List<CategoryStat> Analyze(MigrationSource source, string targetDir, IEnumerable<Category> categories, Action<int> progress = null)
         {
             var stats = new List<CategoryStat>();
             string sourceFull = NormalizeDir(source.Dir);
             string targetFull = NormalizeDir(targetDir);
+            int found = 0;
+            Action fileFound = progress == null ? null : new Action(() => progress(++found));
             foreach (var category in categories)
             {
                 var stat = new CategoryStat { Category = category };
                 var errors = new List<string>();
-                foreach (var op in BuildOperations(source, sourceFull, targetFull, new[] { category }, errors))
+                foreach (var op in BuildOperations(source, sourceFull, targetFull, new[] { category }, errors, fileFound))
                 {
                     stat.Files++;
                     stat.Bytes += SafeLength(op.Src);

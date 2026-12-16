@@ -1,5 +1,7 @@
 #Requires -Version 7.0
 <#
+5.5.4 回归：Minecraft 已保存的快捷栏（实例根 hotbar.nbt）出现在“自定义选择类别”里，
+勾选后实际复制到目标，且它跟其他类别分开选择。
 5.5.1 回归：迁移向导里手动输入一个无效路径后必须留在“选择旧实例来源”步骤。
 5.5.2 回归：选到客户端根目录（含 .minecraft）时，versions 下所有版本目录（含只有版本文件的）
 都要列出来让用户明确选择；选中无玩家数据的版本必须提示并留在选择步骤，不能直接跳到内容预览。
@@ -43,7 +45,10 @@ $oldInstance = Join-Path $oldVersions '红石镇客户端'
 New-Item -ItemType Directory -Force (Join-Path $oldInstance 'saves\world') | Out-Null
 [System.IO.File]::WriteAllText((Join-Path $oldInstance 'options.txt'), "lang:zh_cn`nkey.jump:32`n", [System.Text.UTF8Encoding]::new($false))
 [System.IO.File]::WriteAllBytes((Join-Path $oldInstance 'saves\world\level.dat'), [byte[]](1..16))
+$sourceHotbar = Join-Path $oldInstance 'hotbar.nbt'
+[System.IO.File]::WriteAllBytes($sourceHotbar, [byte[]](32..127))
 $sourceHash = (Get-FileHash -LiteralPath (Join-Path $oldInstance 'options.txt') -Algorithm SHA256).Hash
+$sourceHotbarHash = (Get-FileHash -LiteralPath $sourceHotbar -Algorithm SHA256).Hash
 # 同一 versions 下还有两个只有版本文件的目录，模拟玩家客户端里的原版 26.3 与 Fabric loader。
 $emptyVersion = Join-Path $oldVersions '26.3'
 New-Item -ItemType Directory -Force $emptyVersion | Out-Null
@@ -69,7 +74,7 @@ $menuScript = Join-Path $dir 'menu-input.txt'
     $oldClient,
     "26.3（无玩家数据，仅版本文件） — $emptyVersion",
     "红石镇客户端 — $oldInstance",
-    '游戏设置与键位',
+    '游戏设置与键位,已保存的快捷栏',
     'y',
     '退出'
 ) | Set-Content -LiteralPath $menuScript -Encoding utf8
@@ -97,6 +102,10 @@ Check '客户端根目录（含 .minecraft）解析成功并迁移' (Test-Path -
 Check '目标设置与来源一致' ((Test-Path -LiteralPath $targetOptions) -and
     ((Get-FileHash -LiteralPath $targetOptions -Algorithm SHA256).Hash -eq $sourceHash))
 Check '只迁移所选类别（存档未复制）' (-not (Test-Path -LiteralPath (Join-Path $target 'saves')))
+$targetHotbar = Join-Path $target 'hotbar.nbt'
+Check '预览页列出已保存的快捷栏类别' ($preview -match '已保存的快捷栏')
+Check '勾选已保存的快捷栏后 hotbar.nbt 被迁移' ((Test-Path -LiteralPath $targetHotbar) -and
+    ((Get-FileHash -LiteralPath $targetHotbar -Algorithm SHA256).Hash -eq $sourceHotbarHash))
 Check '来源文件未改动' ((Get-FileHash -LiteralPath (Join-Path $oldInstance 'options.txt') -Algorithm SHA256).Hash -eq $sourceHash)
 Check '脚本输入未被耗尽' ($out -notmatch '菜单脚本输入用尽')
 

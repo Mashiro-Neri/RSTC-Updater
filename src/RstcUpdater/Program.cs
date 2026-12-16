@@ -914,7 +914,7 @@ namespace RstcUpdater
                         keys = rawKeys.Split(',').Select(k => k.Trim()).ToList();
                         if (keys.Count == 0 || keys.Any(k => k.Length == 0))
                         {
-                            throw new UsageException("--categories 需要逗号分隔的类别，例如 --categories saves,options（不支持空项）");
+                            throw new UsageException("--categories 需要逗号分隔的类别，例如 --categories saves,settings,hotbar（不支持空项）");
                         }
 
                         break;
@@ -1462,7 +1462,7 @@ namespace RstcUpdater
             writer.WriteLine("  RstcUpdater.exe --rollback <游戏目录> --instance <实例名>");
             writer.WriteLine("  RstcUpdater.exe --install-v1 <游戏目录> [--instance <实例名>] [--zip <本地包>] [--beta]   # V1 安装流程");
             writer.WriteLine("  RstcUpdater.exe --update-v1 <游戏目录> --instance <实例名> [--zip <本地包>] [--keep a,b] [--options keep|pack] [--servers keep|pack] [--dry-run] [--force]");
-            writer.WriteLine("  RstcUpdater.exe --migrate-v1 <游戏目录> (--from <源实例> | --from-path <目录>) --to <目标实例> [--mode abort|skip|backup] [--categories saves,screenshots,maps,dh,settings] [--overwrite]");
+            writer.WriteLine("  RstcUpdater.exe --migrate-v1 <游戏目录> (--from <源实例> | --from-path <目录>) --to <目标实例> [--mode abort|skip|backup] [--categories saves,screenshots,maps,dh,settings,hotbar] [--overwrite]");
             writer.WriteLine("  RstcUpdater.exe --check-self   # 检查更新器自身更新");
             writer.WriteLine("  RstcUpdater.exe --self-update-apply   # 自更新检查并立即应用（内部/测试用）");
             writer.WriteLine("  RstcUpdater.exe --status [游戏目录]   # 非交互输出状态面板 + 关键文件检查");

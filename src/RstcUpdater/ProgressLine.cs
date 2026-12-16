@@ -81,6 +81,63 @@ namespace RstcUpdater
             Console.Out.Flush();
         }
 
+        /// <summary>
+        /// 耗时的未知进度扫描：转轮 + 已发现文件数 + 已用秒数，原地刷新且不换行。
+        /// 调用方在扫描结束后必须调用 Clear()。只用于交互式前台扫描，不参与并行下载渲染。
+        /// </summary>
+        public static void DrawLoading(string label, int frame, TimeSpan elapsed, int filesFound)
+        {
+            string spin = "|/-\\"[((frame % 4) + 4) % 4].ToString();
+            string detail = filesFound > 0
+                ? "  已发现 " + filesFound.ToString("N0") + " 个文件  ·  " + (int)elapsed.TotalSeconds + "s"
+                : "  正在读取来源文件夹  ·  " + (int)elapsed.TotalSeconds + "s";
+            string headText = "  " + spin + " " + label;
+            int width;
+            try
+            {
+                width = Console.WindowWidth;
+            }
+            catch (Exception)
+            {
+                width = 0;
+            }
+
+            if (width > 0)
+            {
+                int available = Math.Max(1, width - 1);
+                if (VisibleLength(headText) > available)
+                {
+                    label = TruncateToWidth(label, Math.Max(0, available - 4));
+                    headText = "  " + spin + " " + label;
+                }
+
+                int detailWidth = Math.Max(0, available - VisibleLength(headText));
+                detail = TruncateToWidth(detail, detailWidth);
+            }
+
+            Console.ForegroundColor = ConsoleColor.Gray;
+            Console.Write("\r  ");
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.Write(spin);
+            Console.ForegroundColor = ConsoleColor.Gray;
+            Console.Write(" " + label);
+            if (detail.Length > 0)
+            {
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                Console.Write(detail);
+            }
+
+            Console.ResetColor();
+            int length = VisibleLength(headText) + VisibleLength(detail);
+            if (_lastLength > length)
+            {
+                Console.Write(new string(' ', _lastLength - length));
+            }
+
+            _lastLength = length;
+            Console.Out.Flush();
+        }
+
         /// <summary>按字节进度的单行（迁移等大文件场景）：标签 + 进度条 + 百分比 + MB + 文件数 + 当前文件 + 剩余。</summary>
         public static void DrawTransfer(string label, long doneBytes, long totalBytes, int doneFiles, int totalFiles,
             string current, TimeSpan elapsed)

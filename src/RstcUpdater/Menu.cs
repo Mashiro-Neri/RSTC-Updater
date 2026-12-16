@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Spectre.Console;
 
@@ -1902,7 +1903,18 @@ namespace RstcUpdater
             config.Save();
 
             Ui.Step(3, 4, "迁移内容与同名文件");
-            var stats = Migration.Analyze(source, targetDir, Migration.Categories);
+            List<CategoryStat> stats;
+            try
+            {
+                stats = WithLoading("正在扫描可迁移内容…", progress =>
+                    Migration.Analyze(source, targetDir, Migration.Categories, progress));
+            }
+            catch (Exception ex)
+            {
+                Ui.Note("扫描迁移内容失败: " + ex.Message, true);
+                return;
+            }
+
             var scanErrors = stats.SelectMany(s => s.Errors).ToList();
             if (scanErrors.Count > 0)
             {
@@ -1982,7 +1994,9 @@ namespace RstcUpdater
                 return;
             }
 
-            var chosenStats = Migration.Analyze(source, targetDir, chosen);
+            // 复用上面扫描出的统计，不重复长时间扫描；加载提示已经覆盖完整扫描。
+            var chosenKeys = new HashSet<string>(chosen.Select(c => c.Key), StringComparer.OrdinalIgnoreCase);
+            var chosenStats = stats.Where(s => chosenKeys.Contains(s.Category.Key)).ToList();
             int files = chosenStats.Sum(s => s.Files);
             long bytes = chosenStats.Sum(s => s.Bytes);
             int conflicts = chosenStats.Sum(s => s.Existing);
@@ -2119,6 +2133,34 @@ namespace RstcUpdater
                     ("信息", Markup.Escape(ex.Message))
                 });
             }
+        }
+
+        /// <summary>交互式执行耗时扫描：转轮与已发现文件数原地刷新；完成后清理该行。脚本/重定向时不绘制。</summary>
+        private static T WithLoading<T>(string label, Func<Action<int>, T> work)
+        {
+            if (ScriptMode || Console.IsOutputRedirected)
+            {
+                return work(_ => { });
+            }
+
+            int seen = 0;
+            var task = Task.Run(() => work(n => Volatile.Write(ref seen, n)));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            int frame = 0;
+            try
+            {
+                while (!task.IsCompleted)
+                {
+                    ProgressLine.DrawLoading(label, frame++, watch.Elapsed, Volatile.Read(ref seen));
+                    Thread.Sleep(120);
+                }
+            }
+            finally
+            {
+                ProgressLine.Clear();
+            }
+
+            return task.GetAwaiter().GetResult();
         }
 
         /// <summary>

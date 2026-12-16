@@ -37,7 +37,7 @@ $capExe = Join-Path $dir 'ConCapture.exe'
 & $csc /nologo /target:exe /out:$capExe (Join-Path $PSScriptRoot 'ConCapture.cs') | Out-Host
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $capExe)) { throw 'ConCapture.cs 编译失败' }
 
-# 纯合成夹具：来源有 5 类内容，目标是尚未迁移的实例。
+# 纯合成夹具：来源有 6 类内容（含 5.5.4 新增的已保存的快捷栏），目标是尚未迁移的实例。
 $root = Join-Path $env:TEMP 'rstc-migration-interactive-smoke'
 if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 $game = Join-Path $root 'game'
@@ -60,6 +60,7 @@ Write-TextFile (Join-Path $source 'saves\WorldA\level.dat') 'demo-world-data'
 Write-TextFile (Join-Path $source 'screenshots\shot1.png') 'fake-png-data'
 Write-TextFile (Join-Path $source 'xaero\waypoints\w.txt') 'waypoint'
 Write-TextFile (Join-Path $source 'Distant_Horizons_server_data\nu_v1\data.bin') 'dh'
+Write-TextFile (Join-Path $source 'hotbar.nbt') 'saved-hotbar'
 
 $targetOptionsHash = (Get-FileHash -LiteralPath (Join-Path $target 'options.txt') -Algorithm SHA256).Hash
 $sourceOptionsHash = (Get-FileHash -LiteralPath (Join-Path $source 'options.txt') -Algorithm SHA256).Hash
@@ -92,6 +93,7 @@ Check 'ConCapture 成功（退出码 0）' ($capCode -eq 0) "exit=$capCode frame
 Check '捕获到至少 22 帧' ($frames.Count -ge 22) "frames=$($frames.Count)"
 Check '不再出现旧 Spectre 多选英文提示' (@($frames | Where-Object { $_ -match 'Press <space> to select' }).Count -eq 0)
 Check '中文多选标题与操作提示已渲染' ((Frame 6) -match '选择要迁移的类别（类别内全选）' -and (Frame 6) -match '空格 勾选' -and (Frame 6) -match '已选 0 项')
+Check '多选列表含“已保存的快捷栏”' ((Frame 6) -match '\[ \] 已保存的快捷栏')
 Check '空选按 Enter 不退出：仍在列表并显示中文提示' ((Frame 7) -match '还没有勾选任何类别：↑↓ 移动，空格勾选' -and (Frame 7) -match '\[ \] 存档' -and (Frame 7) -match '选择要迁移的类别')
 Check '提示后按 Esc 回到“迁移内容”而不崩溃' ((Frame 8) -match '▶ 全部迁移（推荐' -or (Frame 8) -match '▶ 自定义选择类别' -or (Frame 8) -match '迁移内容：')
 Check '重新进入后按空格只勾选当前项' ((Frame 11) -match '\[x\] 存档' -and (Frame 11) -match '已选 1 项' -and (Frame 11) -match '\[ \] 截图')
@@ -109,9 +111,10 @@ $targetShot = Join-Path $target 'screenshots\shot1.png'
 Check '所选类别已复制到目标且内容一致' ((Test-Path -LiteralPath $targetSaves) -and (Test-Path -LiteralPath $targetShot) -and
     ((Get-FileHash -LiteralPath $targetSaves -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath (Join-Path $source 'saves\WorldA\level.dat') -Algorithm SHA256).Hash) -and
     ((Get-FileHash -LiteralPath $targetShot -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath (Join-Path $source 'screenshots\shot1.png') -Algorithm SHA256).Hash))
-Check '未选类别没有写入（设置/模组/地图/DH）' (-not (Test-Path -LiteralPath (Join-Path $target 'mods')) -and
+Check '未选类别没有写入（设置/模组/地图/DH/快捷栏）' (-not (Test-Path -LiteralPath (Join-Path $target 'mods')) -and
     -not (Test-Path -LiteralPath (Join-Path $target 'xaero')) -and
     -not (Test-Path -LiteralPath (Join-Path $target 'Distant_Horizons_server_data')) -and
+    -not (Test-Path -LiteralPath (Join-Path $target 'hotbar.nbt')) -and
     ((Get-FileHash -LiteralPath (Join-Path $target 'options.txt') -Algorithm SHA256).Hash -eq $targetOptionsHash))
 Check '来源实例只读未改动' ((Get-FileHash -LiteralPath (Join-Path $source 'options.txt') -Algorithm SHA256).Hash -eq $sourceOptionsHash)
 

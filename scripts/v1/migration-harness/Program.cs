@@ -28,6 +28,7 @@ internal static class Program
             ClientRootWithMinecraftFolder();
             AllVersionDirsCanBeListed();
             ParentFolderWithSeveralClientRoots();
+            SavedHotbarCategory();
             JunctionIsNotFollowed();
         }
         catch (Exception ex)
@@ -318,6 +319,57 @@ internal static class Program
             listed.Count(s => !s.HasPlayerData) == 2);
         Check("N3 列出的目录都在所选客户端下且是外部来源",
             listed.All(s => s.IsExternal && s.Dir.StartsWith(versions, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    // 5.5.4：Minecraft 的「已保存的快捷栏」= 实例根目录 hotbar.nbt，应可单独选择，也随全部迁移带走。
+    private static void SavedHotbarCategory()
+    {
+        string game = NewGame("hotbar");
+        string target = Path.Combine(game, "versions", "T");
+        string sourceHotbar = Path.Combine(game, "versions", "S", "hotbar.nbt");
+        string targetHotbar = Path.Combine(target, "hotbar.nbt");
+        byte[] hotbarBytes = new byte[] { 0x0A, 0x00, 0x00, 0x09, 0x00, 0x01, 0x38, 0x41, 0x42 };
+        byte[] oldHotbar = new byte[] { 0x0A, 0x00, 0x00, 0x09, 0x00, 0x01, 0x38, 0x4F, 0x4C, 0x44 };
+        File.WriteAllBytes(sourceHotbar, hotbarBytes);
+        File.WriteAllBytes(targetHotbar, oldHotbar);
+
+        Check("H1 白名单含已保存的快捷栏 hotbar.nbt",
+            Migration.Categories.Any(c => c.Key == "hotbar" && c.Name == "已保存的快捷栏" &&
+                                          c.Paths.Length == 1 && c.Paths[0] == "hotbar.nbt"));
+        var stat = Migration.Analyze(Src(game), target, Cats("hotbar"));
+        Check("H1 预览统计 hotbar.nbt 与目标同名文件",
+            stat.Count == 1 && stat[0].Category.Key == "hotbar" && stat[0].Files == 1 &&
+            stat[0].Bytes == hotbarBytes.Length && stat[0].Existing == 1 && stat[0].ExistingBytes == oldHotbar.Length,
+            $"files={stat.Sum(s => s.Files)} existing={stat.Sum(s => s.Existing)}");
+        bool ok = Migration.Run(Src(game), target, Cats("hotbar"), ConflictMode.Backup, () => false, null, out MigrationReport report);
+        Check("H1 hotbar.nbt 单独选类别迁移成功", ok, report.Message);
+        Check("H1 目标 hotbar.nbt 为新内容、源未改动",
+            File.ReadAllBytes(targetHotbar).SequenceEqual(hotbarBytes) && File.ReadAllBytes(sourceHotbar).SequenceEqual(hotbarBytes));
+        Check("H1 原快捷栏被备份",
+            report.BackedUp == 1 && Directory.GetFiles(game, "hotbar.nbt", SearchOption.AllDirectories)
+                .Any(f => f.IndexOf("rstc-backup", StringComparison.OrdinalIgnoreCase) >= 0 && File.ReadAllBytes(f).SequenceEqual(oldHotbar)));
+        var statAfter = Migration.Analyze(Src(game), target, Cats("hotbar"));
+        Check("H1 迁移后重扫识别同名 hotbar", statAfter.Count == 1 && statAfter[0].Existing == 1 && statAfter[0].Files == 1);
+
+        int calls = 0;
+        int last = 0;
+        int previous = 0;
+        bool monotonic = true;
+        var all = Migration.Analyze(Src(game), target, Cats("saves", "hotbar"), n =>
+        {
+            calls++;
+            if (n < previous)
+            {
+                monotonic = false;
+            }
+            previous = n;
+            last = n;
+        });
+        int total = all.Sum(s => s.Files);
+        Check("H2 扫描进度回调报告累计文件数且单调递增",
+            calls > 0 && calls == total && last == total && monotonic,
+            $"calls={calls} last={last} total={total}");
+        Check("H2 不传进度回调仍可正常扫描", Migration.Analyze(Src(game), target, Cats("saves", "hotbar")).Sum(s => s.Files) == total);
     }
 
     // W4：来源里的联接/符号链接不得跟随（会把外部文件复制进来或成环）。
